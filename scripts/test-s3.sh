@@ -8,10 +8,7 @@ name="slimserve-s3-test-$$"
 docker run -d --rm --name "$name" -p 127.0.0.1::9000 \
   -e MINIO_ROOT_USER=slimserve-test -e MINIO_ROOT_PASSWORD=slimserve-test-secret \
   "$image" server /data >/dev/null
-# The cluster test starts a second node, so distribution needs a port mapper; stop only one started here.
-epmd_started=
-if ! epmd -names >/dev/null 2>&1; then epmd -daemon && epmd_started=1; fi
-trap 'docker rm -f "$name" >/dev/null; if [ -n "$epmd_started" ]; then epmd -kill >/dev/null; fi' EXIT
+trap 'docker rm -f "$name" >/dev/null' EXIT
 
 endpoint="http://$(docker port "$name" 9000/tcp | head -n1)"
 for _ in $(seq 1 50); do
