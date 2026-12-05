@@ -13,7 +13,7 @@ defmodule SlimServe.Cluster do
     if not Node.alive?() do
       # Node.start fails with no epmd, and CI starts none. A second daemon finds the port taken and exits.
       System.cmd("epmd", ["-daemon"])
-      {:ok, _pid} = Node.start(:"slimserve-a@127.0.0.1", name_domain: :longnames)
+      {:ok, _pid} = Node.start(:"slimserve-a-#{System.pid()}@127.0.0.1", name_domain: :longnames)
     end
 
     args = [~c"-setcookie", Atom.to_charlist(Node.get_cookie()) | Enum.flat_map(:code.get_path(), &[~c"-pa", &1])]
