@@ -57,7 +57,7 @@ thumbnail cache and crash dumps. So `thumbnail.cacheDir` must sit under `/tmp`, 
 The pod uses its own ServiceAccount with no API token mounted.
 
 The chart sets no memory limit. If you set `resources.limits.main.memory`, size it for the Erlang
-VM on your nodes: 512 MiB, the old Go chart's limit, can keep it from starting.
+VM on your nodes.
 
 ## Network and TLS
 
