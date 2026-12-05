@@ -184,6 +184,20 @@ defmodule SlimServeWeb.S3IntegrationTest do
       assert S3.objects(bucket) == before
     end
 
+    test "Scenario: A file off the type list moves when it keeps its extension", %{writer: writer, bucket: bucket} do
+      Capabilities.check()
+      Application.put_env(:slimserve, :upload_types, [".txt", ".jpg"])
+      S3.put(bucket, "sub/", "")
+      S3.put(bucket, "x.svg", "s")
+      {:ok, view, _html} = live(writer, "/")
+
+      rename(view, "x.svg", "sub/x.svg")
+      assert S3.objects(bucket) == %{"sub/" => "", "sub/x.svg" => "s"}
+
+      rename(view, "sub/x.svg", "sub/x")
+      assert S3.objects(bucket) == %{"sub/" => "", "sub/x.svg" => "s"}
+    end
+
     test "Scenario: A move uses the entry's kind now, not the kind the page listed", %{writer: writer, bucket: bucket} do
       Capabilities.check()
       Application.put_env(:slimserve, :upload_types, [".txt"])

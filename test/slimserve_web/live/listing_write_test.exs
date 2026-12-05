@@ -462,6 +462,30 @@ defmodule SlimServeWeb.ListingWriteTest do
       rename(view, "page.jpg", "photo.JPG")
       assert File.read!(Path.join(root, "photo.JPG")) == "p"
     end
+
+    test "Scenario: A file off the type list moves when it keeps its extension", %{writer: writer, root: root} do
+      Application.put_env(:slimserve, :upload_types, [".txt", ".jpg"])
+      File.write!(Path.join(root, "x.svg"), "s")
+      {:ok, view, _html} = live(writer, "/")
+      before = tree(root)
+
+      rename(view, "x.svg", "sub/x.svg")
+      moved = before |> Map.delete("x.svg") |> Map.put("sub/x.svg", "s")
+      assert tree(root) == moved
+
+      rename(view, "sub/x.svg", "sub/x")
+      assert tree(root) == moved
+    end
+
+    test "a file off the type list moves when its extension changes only in letter case", %{writer: writer, root: root} do
+      Application.put_env(:slimserve, :upload_types, [".txt", ".jpg"])
+      File.write!(Path.join(root, "x.svg"), "s")
+      {:ok, view, _html} = live(writer, "/")
+      before = tree(root)
+
+      rename(view, "x.svg", "sub/x.SVG")
+      assert tree(root) == before |> Map.delete("x.svg") |> Map.put("sub/x.SVG", "s")
+    end
   end
 
   describe "without write rights" do

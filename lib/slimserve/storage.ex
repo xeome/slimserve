@@ -77,6 +77,13 @@ defmodule SlimServe.Storage do
   @spec confirm_delete([String.t()], String.t(), map()) :: result() | {:confirm, map()}
   def confirm_delete(segments, name, asked), do: backend().confirm_delete(segments, name, asked)
 
+  @doc false
+  def kept_type?(:dir, _from, _name), do: true
+
+  def kept_type?(_kind, from, name) do
+    String.downcase(Path.extname(from)) == String.downcase(Path.extname(name)) or upload_type?(name)
+  end
+
   # allow_upload's accept also passes a file by the type the browser claims, so the name is checked here.
   @doc false
   def upload_type?(name) do

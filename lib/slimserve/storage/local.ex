@@ -77,7 +77,7 @@ defmodule SlimServe.Storage.Local do
   def move(segments, from, parent, name) do
     result(
       with {:ok, src, followed_kind, lstat_type} <- source(segments, from),
-           true <- followed_kind == :dir or Storage.upload_type?(name),
+           true <- Storage.kept_type?(followed_kind, from, name),
            {:ok, dest} <- fresh(parent, name, dir?: followed_kind == :dir),
            # A relative link's target would mean another path in another folder.
            true <- lstat_type != :symlink or Path.dirname(dest) == Path.dirname(src) do
