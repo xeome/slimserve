@@ -27,7 +27,7 @@ defmodule SlimServe.ThumbCacheTest do
   defp age(dir, name, seconds \\ 60), do: File.touch!(Path.join(dir, name), System.os_time(:second) - seconds)
 
   test "Scenario: A put past the cap deletes the oldest thumbnails", %{tmp_dir: dir, test: name} do
-    cache = start(name, dir, 250)
+    cache = start(name, dir, 260)
     put(cache, key("a"), bytes("a"))
     put(cache, key("b"), bytes("b"))
     assert Enum.sort(File.ls!(dir)) == [thumb("a"), thumb("b")]
@@ -38,7 +38,8 @@ defmodule SlimServe.ThumbCacheTest do
 
     assert Enum.sort(File.ls!(dir)) == [thumb("a"), thumb("c")]
     assert ThumbCache.lookup(cache, key("b")) == :miss
-    assert ThumbCache.lookup(cache, key("c")) == {:ok, bytes("c")}
+    assert {:ok, bytes, _age} = ThumbCache.lookup(cache, key("c"))
+    assert bytes == bytes("c")
   end
 
   test "Scenario: A restart keeps the cache and its cap", %{tmp_dir: dir, test: name} do
@@ -72,7 +73,9 @@ defmodule SlimServe.ThumbCacheTest do
     cache = start(name, dir, 1000)
     put(cache, key("a"), bytes("a"), {640, 480})
 
-    assert ThumbCache.lookup(cache, key("a")) == {:ok, bytes("a")}
+    assert {:ok, bytes, age} = ThumbCache.lookup(cache, key("a"))
+    assert bytes == bytes("a")
+    assert age in 0..1
     assert ThumbCache.size(cache, key("a")) == {640, 480}
   end
 

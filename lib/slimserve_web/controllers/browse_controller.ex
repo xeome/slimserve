@@ -11,7 +11,7 @@ defmodule SlimServeWeb.BrowseController do
   alias SlimServeWeb.ListingLive
 
   # A thumbnail goes through the same gate as a download, so a hidden image has none either.
-  # A local file's is keyed by its stat; an S3 object's by its key and ETag, the listing's ?v=.
+  # Its cache key is ThumbCache.key/3, which is also the listing's ?v=.
   def show(conn, %{"path" => segments, "thumb" => "1"}) do
     thumb(conn, Storage.resolve(segments), Application.fetch_env!(:slimserve, :thumb_max_dim))
   end
@@ -135,26 +135,67 @@ defmodule SlimServeWeb.BrowseController do
   defp span(first, _last, size) when first >= size, do: :unsatisfiable
   defp span(first, last, size), do: {first, min(last || size - 1, size - 1)}
 
+  @day 86_400
+
   defp thumbnail(conn, size, key, generate) do
     # The size is checked before libvips opens the file. A file libvips cannot decode is not an image.
-    with false <- size > Application.fetch_env!(:slimserve, :thumb_max_file_bytes),
-         :miss <- ThumbCache.lookup(key),
-         # ponytail: no concurrency limit; add a bounded pool if many viewers hit a cold cache.
-         {:ok, webp, dims} <- generate.() do
-      # A cast: the cache logs a failed write, and it only costs the next request a miss.
-      ThumbCache.put(ThumbCache, key, webp, dims)
-      send_webp(conn, "miss", webp)
-    else
-      true -> send_resp(conn, 413, "Content Too Large")
-      {:ok, webp} -> send_webp(conn, "hit", webp)
+    if size > Application.fetch_env!(:slimserve, :thumb_max_file_bytes),
+      do: send_resp(conn, 413, "Content Too Large"),
+      else: cached(conn, key, generate, ThumbCache.lookup(key))
+  end
+
+  defp cached(conn, key, _generate, {:ok, webp, age}) when age < @day, do: send_webp(conn, key, "hit", webp, @day - age)
+
+  defp cached(conn, key, generate, {:ok, webp, _age}) do
+    old = fn _reason -> send_webp(conn, key, "hit", webp, 0) end
+    if conn.private[:head?] == true, do: old.(:head), else: render(conn, key, generate, &ThumbCache.replace/4, old)
+  end
+
+  defp cached(conn, key, generate, :miss), do: render(conn, key, generate, &ThumbCache.put/4, &failed(conn, &1))
+
+  # ponytail: no concurrency limit; add a bounded pool if many viewers hit a cold cache.
+  defp render(conn, key, generate, store, on_error) do
+    case generate.() do
+      {:ok, webp, dims} ->
+        # A cast: the cache logs a failed write, and it only costs the next request a miss.
+        store.(ThumbCache, key, webp, dims)
+        send_webp(conn, key, "miss", webp, @day)
+
       # Bandit adds no content-length to an empty HEAD answer, so the client is told no length, not 0.
-      :head -> send_webp(conn, "miss", "")
-      {:error, :unavailable} -> send_resp(conn, 503, "Service Unavailable")
-      {:error, _reason} -> BrowseHTML.send_not_found(conn)
+      :head ->
+        conn |> put_resp_content_type("image/webp", nil) |> put_resp_header("x-cache", "miss") |> send_resp(200, "")
+
+      {:error, reason} ->
+        on_error.(reason)
     end
   end
 
-  defp send_webp(conn, cache, webp) do
-    conn |> put_resp_content_type("image/webp", nil) |> put_resp_header("x-cache", cache) |> send_resp(200, webp)
+  defp failed(conn, :unavailable), do: send_resp(conn, 503, "Service Unavailable")
+  defp failed(conn, _reason), do: BrowseHTML.send_not_found(conn)
+
+  # A URL whose v= is not the current key may name a file that has changed since, so the browser
+  # asks again each time. The ETag is of the bytes, so a render that comes out the same still answers 304.
+  defp send_webp(conn, key, cache, webp, max_age) do
+    etag = ~s(") <> (:sha256 |> :crypto.hash(webp) |> binary_part(0, 16) |> Base.encode16(case: :lower)) <> ~s(")
+    cache_control = if conn.params["v"] == key, do: "private, max-age=#{max_age}", else: "private, no-cache"
+
+    conn =
+      conn
+      |> put_resp_content_type("image/webp", nil)
+      |> put_resp_header("x-cache", cache)
+      |> put_resp_header("cache-control", cache_control)
+      |> put_resp_header("etag", etag)
+
+    if matches?(get_req_header(conn, "if-none-match"), etag),
+      do: send_resp(conn, 304, ""),
+      else: send_resp(conn, 200, webp)
+  end
+
+  # If-None-Match compares weakly, so a W/ tag matches too.
+  defp matches?(headers, etag) do
+    headers
+    |> Enum.flat_map(&String.split(&1, ","))
+    |> Enum.map(&(&1 |> String.trim() |> String.trim_leading("W/")))
+    |> Enum.any?(&(&1 in [etag, "*"]))
   end
 end

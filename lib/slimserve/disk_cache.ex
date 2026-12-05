@@ -36,6 +36,9 @@ defmodule SlimServe.DiskCache do
   @spec put(atom(), key(), binary()) :: :ok
   def put(name, key, bytes), do: GenServer.cast(name, {:put, key, bytes})
 
+  @spec replace(atom(), key(), binary()) :: :ok
+  def replace(name, key, bytes), do: GenServer.cast(name, {:replace, key, bytes})
+
   @spec claim(atom(), key()) :: {:ok, Path.t()} | :miss
   def claim(name, key), do: GenServer.call(name, {:claim, key, self()})
 
@@ -74,30 +77,13 @@ defmodule SlimServe.DiskCache do
   end
 
   @impl true
-  def handle_cast({:put, _key, _bytes}, %{dir: nil} = state), do: {:noreply, state}
+  def handle_cast({op, _key, _bytes}, %{dir: nil} = state) when op in [:put, :replace], do: {:noreply, state}
 
-  # The paths are the configured cache directory plus a key, and keys are SHA-256 hex digests.
-  # sobelow_skip ["Traversal.FileModule"]
-  def handle_cast({:put, key, bytes}, %{dir: dir} = state) do
-    path = path(dir, key, state.ext)
-    tmp = Path.join(dir, key <> ".tmp")
-
-    # The rename is atomic, so a reader sees the whole file or none. mkdir_p: a /tmp cleaner may
-    # have removed an idle cache directory.
-    with false <- File.exists?(path),
-         :ok <- File.mkdir_p(dir),
-         :ok <- File.write(tmp, bytes),
-         :ok <- File.rename(tmp, path) do
-      {:noreply, evict(%{state | bytes: state.bytes + byte_size(bytes)}, 0, [path])}
-    else
-      true ->
-        {:noreply, state}
-
-      {:error, reason} ->
-        Logger.warning("#{state.ext} cache write failed: #{path}: #{inspect(reason)}")
-        {:noreply, state}
-    end
+  def handle_cast({:put, key, bytes}, state) do
+    if File.exists?(path(state.dir, key, state.ext)), do: {:noreply, state}, else: {:noreply, write(state, key, bytes)}
   end
+
+  def handle_cast({:replace, key, bytes}, state), do: {:noreply, write(state, key, bytes)}
 
   @impl true
   def handle_call({:claim, _key, _pid}, _from, %{dir: nil} = state), do: {:reply, :miss, state}
@@ -132,11 +118,7 @@ defmodule SlimServe.DiskCache do
     path = path(state.dir, key, state.ext)
 
     # Two misses of one object can both publish it: the second replaces the first, counted once.
-    replaced =
-      case File.stat(path) do
-        {:ok, %File.Stat{size: size}} -> size
-        _ -> 0
-      end
+    replaced = size(path)
 
     with {:ok, {_ref, ^pid, ^tmp, _bytes} = held} <- held(state, pid, tmp),
          {:ok, %File.Stat{size: size}} <- File.stat(tmp),
@@ -179,6 +161,34 @@ defmodule SlimServe.DiskCache do
   defp drop(state, {_ref, _pid, path, bytes} = held) do
     if bytes > 0 or String.ends_with?(path, ".tmp"), do: File.rm(path)
     unhold(state, held)
+  end
+
+  # The paths are the configured cache directory plus a key, and keys are SHA-256 hex digests.
+  # sobelow_skip ["Traversal.FileModule"]
+  defp write(%{dir: dir} = state, key, bytes) do
+    path = path(dir, key, state.ext)
+    tmp = Path.join(dir, key <> ".tmp")
+    replaced = size(path)
+
+    # The rename is atomic, so a reader sees the whole file or none. mkdir_p: a /tmp cleaner may
+    # have removed an idle cache directory.
+    with :ok <- File.mkdir_p(dir),
+         :ok <- File.write(tmp, bytes),
+         :ok <- File.rename(tmp, path) do
+      evict(%{state | bytes: state.bytes + byte_size(bytes) - replaced}, 0, [path])
+    else
+      {:error, reason} ->
+        Logger.warning("#{state.ext} cache write failed: #{path}: #{inspect(reason)}")
+        state
+    end
+  end
+
+  # sobelow_skip ["Traversal.FileModule"]
+  defp size(path) do
+    case File.stat(path) do
+      {:ok, %File.Stat{size: size}} -> size
+      _ -> 0
+    end
   end
 
   defp reserved(state), do: state.holds |> Enum.map(&elem(&1, 3)) |> Enum.sum()

@@ -32,6 +32,15 @@ defmodule SlimServeWeb.S3IntegrationTest do
   defp listed(conn, path), do: conn |> get(path) |> html_response(200) |> hrefs()
 
   describe "browsing a bucket" do
+    test "an image's thumbnail URL from the listing is one the browser may keep", %{conn: conn, bucket: bucket} do
+      S3.put(bucket, "p.png", png([200, 0, 0]))
+      {:ok, view, _html} = live(conn, "/")
+      [src] = thumbs(view)
+
+      # max-age only when the URL's v= is the key the controller computes from the object's HEAD.
+      assert ["private, max-age=" <> _seconds] = conn |> get(src) |> get_resp_header("cache-control")
+    end
+
     test "Scenario: A bucket lists folders first and drops each folder's own marker", %{conn: conn, bucket: bucket} do
       S3.put(bucket, "a.txt", "alpha")
       S3.put(bucket, "a b+c.txt", "spaced")
