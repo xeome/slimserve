@@ -446,6 +446,24 @@ defmodule SlimServe.S3HelmTest do
       end
     end
 
+    test "refuses an auth.sessionDays of 0, and renders the one set as SLIMSERVE_SESSION_DAYS", %{tmp_dir: tmp_dir} do
+      assert refused(tmp_dir, ["--set", "auth.sessionDays=0"]) =~ "/auth/sessionDays"
+      assert render!(tmp_dir, [])[@deployment] =~ ~s(- name: SLIMSERVE_SESSION_DAYS\n              value: "30"\n)
+
+      assert render!(tmp_dir, ["--set", "auth.sessionDays=7"])[@deployment] =~
+               ~s(- name: SLIMSERVE_SESSION_DAYS\n              value: "7"\n)
+    end
+
+    # A values file reads a whole number as a float, which quote alone renders as 1e+06. The test
+    # name has no comma, because helm splits the -f path on commas.
+    test "renders an auth.sessionDays of 1000000 from a values file as 1000000", %{tmp_dir: tmp_dir} do
+      values = Path.join(tmp_dir, "days.yaml")
+      File.write!(values, "auth:\n  sessionDays: 1000000\n")
+
+      assert render!(tmp_dir, ["-f", values])[@deployment] =~
+               ~s(- name: SLIMSERVE_SESSION_DAYS\n              value: "1000000"\n)
+    end
+
     test "refuses persistence.enabled=True as a string, and names the key", %{tmp_dir: tmp_dir} do
       assert refused(tmp_dir, ["--set-string", "persistence.enabled=True"]) =~ "/persistence/enabled"
     end

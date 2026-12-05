@@ -205,6 +205,8 @@ spec:
               value: {{ .Values.upload.maxMB | quote }}
             - name: SLIMSERVE_UPLOAD_TYPES
               value: {{ .Values.upload.types | quote }}
+            - name: SLIMSERVE_SESSION_DAYS
+              value: {{ .Values.auth.sessionDays | int | quote }}
             {{- with $auth.username }}
             - name: SLIMSERVE_USERNAME
               value: {{ . | quote }}

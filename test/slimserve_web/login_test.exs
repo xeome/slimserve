@@ -20,6 +20,7 @@ defmodule SlimServeWeb.LoginTest do
       Application.delete_env(:slimserve, :root)
       Application.delete_env(:slimserve, :login)
       Application.delete_env(:slimserve, :write_password)
+      Application.delete_env(:slimserve, :session_days)
     end)
 
     {:ok, conn: %{conn | remote_ip: ip()}}
@@ -128,6 +129,21 @@ defmodule SlimServeWeb.LoginTest do
 
       assert logged |> get("/a.txt") |> response(401)
       assert logged |> html() |> get("/") |> to_login?()
+    end
+
+    # A page loaded while the login was fresh mounts its socket with that page's session, so
+    # only the mount check can refuse it once the age has passed.
+    test "Scenario: A session older than the maximum age gets the login page", %{conn: conn} do
+      logged = log_in(conn)
+      page = logged |> html() |> get("/")
+      assert html_response(page, 200)
+
+      expired = init_test_session(logged, %{"issued_at" => System.os_time(:second) - 31 * 86_400})
+      assert expired |> html() |> get("/") |> to_login?()
+      assert expired |> get("/a.txt") |> response(401)
+
+      Application.put_env(:slimserve, :session_days, 0)
+      assert {:error, {:redirect, %{to: "/.app/login" <> _}}} = live(page)
     end
 
     test "Scenario: Logging out from a session whose password changed reaches the login page", %{conn: conn} do

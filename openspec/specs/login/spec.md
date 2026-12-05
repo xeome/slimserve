@@ -13,7 +13,8 @@ which settings refuse to boot.
 With login on, every route but `/.app/healthz` and `/.app/readyz` SHALL answer a browser's GET
 with a 302 to `/.app/login?next=<path>` and anything else with a bare 401 until the user logs in,
 and a live socket without the login SHALL be refused at mount. A login SHALL return to `next`
-only when it is a local path, else to `/`. Changing the password SHALL log every session out.
+only when it is a local path, else to `/`. Changing the password or `SECRET_KEY_BASE` SHALL log
+every session out.
 
 #### Scenario: Every route answers the login page or a refusal until the user logs in
 
@@ -68,6 +69,16 @@ only when it is a local path, else to `/`. Changing the password SHALL log every
 - **THEN** a GET or POST to `/.app/login` and a POST to `/.app/logout` answer 404, behind the
   CSRF check too
 - **AND** pages show no logout button
+
+### Requirement: Login age
+
+A login SHALL hold for `SLIMSERVE_SESSION_DAYS` days from the moment the user logged in, and use
+SHALL NOT extend it. A session without a login time SHALL count as expired.
+
+#### Scenario: A session older than the maximum age gets the login page
+
+- **WHEN** `SLIMSERVE_SESSION_DAYS` is 30 and a browser that logged in 31 days ago asks for `/`
+- **THEN** it is sent to the login page
 
 ### Requirement: Logout
 
@@ -160,7 +171,8 @@ request with `X-Forwarded-For`.
 
 Login SHALL be on with both `SLIMSERVE_USERNAME` and `SLIMSERVE_PASSWORD` set, and off with both
 unset or empty. A server SHALL refuse to boot with only one of them set, or with login on in
-production and no `SECRET_KEY_BASE`.
+production and no `SECRET_KEY_BASE`. `SLIMSERVE_SESSION_DAYS` SHALL default to 30, and a server SHALL
+refuse to boot, naming it, unless it is a whole number above 0.
 
 #### Scenario: Login is on when both SLIMSERVE_USERNAME and SLIMSERVE_PASSWORD are set, and off when neither is
 
@@ -186,3 +198,8 @@ production and no `SECRET_KEY_BASE`.
 
 - **WHEN** a production server starts with login on and no `SECRET_KEY_BASE`
 - **THEN** it refuses to boot, naming `SECRET_KEY_BASE`
+
+#### Scenario: A SLIMSERVE_SESSION_DAYS of 0 refuses to boot and names it
+
+- **WHEN** a server starts with `SLIMSERVE_SESSION_DAYS=0`
+- **THEN** it refuses to boot, naming `SLIMSERVE_SESSION_DAYS`

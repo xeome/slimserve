@@ -2,7 +2,7 @@ defmodule SlimServe.RuntimeConfigTest do
   # Not async: the variables are the process-wide environment.
   use ExUnit.Case, async: false
 
-  @variables ~w(SLIMSERVE_ROOT PHX_SERVER SLIMSERVE_USERNAME SLIMSERVE_PASSWORD SECRET_KEY_BASE SLIMSERVE_WRITE_PASSWORD SLIMSERVE_UPLOAD_MAX_MB SLIMSERVE_UPLOAD_TYPES SLIMSERVE_HTTPS PHX_HOST PORT CONFIG_FILE SLIMSERVE_IGNORE_PATTERNS SLIMSERVE_CONFIG SLIMSERVE_TRUSTED_PROXIES)
+  @variables ~w(SLIMSERVE_ROOT PHX_SERVER SLIMSERVE_USERNAME SLIMSERVE_PASSWORD SECRET_KEY_BASE SLIMSERVE_WRITE_PASSWORD SLIMSERVE_UPLOAD_MAX_MB SLIMSERVE_UPLOAD_TYPES SLIMSERVE_HTTPS PHX_HOST PORT CONFIG_FILE SLIMSERVE_IGNORE_PATTERNS SLIMSERVE_CONFIG SLIMSERVE_TRUSTED_PROXIES SLIMSERVE_SESSION_DAYS)
 
   setup do
     saved = Map.new(@variables, &{&1, System.get_env(&1)})
@@ -31,6 +31,17 @@ defmodule SlimServe.RuntimeConfigTest do
     assert prod(%{"SLIMSERVE_WRITE_PASSWORD" => "w"})[:write_password] == "w"
     assert prod(%{"SLIMSERVE_WRITE_PASSWORD" => ""})[:write_password] == nil
     assert prod(%{})[:write_password] == nil
+  end
+
+  test "SLIMSERVE_SESSION_DAYS defaults to 30 days and takes a day count" do
+    assert prod(%{})[:session_days] == 30
+    assert prod(%{"SLIMSERVE_SESSION_DAYS" => "7"})[:session_days] == 7
+  end
+
+  test "Scenario: A SLIMSERVE_SESSION_DAYS of 0 refuses to boot and names it" do
+    for days <- ["0", "x", "7x"] do
+      assert_raise RuntimeError, ~r/SLIMSERVE_SESSION_DAYS/, fn -> prod(%{"SLIMSERVE_SESSION_DAYS" => days}) end
+    end
   end
 
   test "Scenario: Uploads default to 100 MB of any type" do

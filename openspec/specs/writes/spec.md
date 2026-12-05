@@ -12,9 +12,10 @@ a write is never allowed to do.
 
 With `SLIMSERVE_WRITE_PASSWORD` set, `/.app/login` SHALL also take the write password, under the
 same rate limit. With viewer login on the username MUST match too. With it off the form SHALL ask
-only for the password and every listing's header SHALL link to it. A write login SHALL hold until
-logout, and changing or removing the write password SHALL end it, on open pages at their next
-write too.
+only for the password and every listing's header SHALL link to it. A write login SHALL hold for
+`SLIMSERVE_SESSION_DAYS` days or until logout, and changing or removing the write password SHALL end
+it. Reaching the age or changing the write password SHALL end it on open pages at their next write
+too.
 
 #### Scenario: With login off, the login page asks only for the write password
 
@@ -59,6 +60,12 @@ write too.
 #### Scenario: An open write page stops writing once the write password changes
 
 - **WHEN** a page opened with write rights sends any write after the write password changed
+- **THEN** the disk is unchanged
+
+#### Scenario: An open write page stops writing once its session passes the maximum age
+
+- **WHEN** a page opened with write rights sends any write after its login passed
+  `SLIMSERVE_SESSION_DAYS` days
 - **THEN** the disk is unchanged
 
 #### Scenario: A write session stops writing once the write password is unset

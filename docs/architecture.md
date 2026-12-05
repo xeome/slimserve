@@ -101,7 +101,8 @@ set, that a file's new name has a listed extension, whatever type the browser cl
 `ListingLive` handles but `select`, `deselect` and `filter` is a write, so an `attach_hook` on
 `handle_event` halts every other event, an unknown one too, unless
 the session's `"write"` digest, an HMAC of the write password keyed with the server secret,
-still matches at that event.
+still matches at that event, and the session's `"issued_at"` login time is younger than
+`SLIMSERVE_SESSION_DAYS`.
 
 An upload is copied to a `.upload-<random>` name in the target folder, hard-linked to its name and
 the temporary name removed: a dot name is never served, and a hard link refuses an existing name,

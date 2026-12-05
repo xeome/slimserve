@@ -91,8 +91,14 @@ if config_env() != :test do
       other -> raise "SLIMSERVE_STORAGE must be local or s3, got: #{other}"
     end
 
+  session_days =
+    case Integer.parse(set.("SLIMSERVE_SESSION_DAYS") || "30") do
+      {days, ""} when days > 0 -> days
+      _invalid -> raise "SLIMSERVE_SESSION_DAYS must be a whole number of days above 0"
+    end
+
   config :slimserve, SlimServeWeb.Endpoint, http: [port: port]
-  config :slimserve, login: login, trusted_proxies: trusted_proxies
+  config :slimserve, login: login, trusted_proxies: trusted_proxies, session_days: session_days
 
   if storage == :s3 do
     config :slimserve,
