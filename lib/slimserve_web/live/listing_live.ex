@@ -984,8 +984,10 @@ defmodule SlimServeWeb.ListingLive do
               e.preventDefault()
               // Before LiveView's window listener, so the row's own select never fires.
               e.stopPropagation()
-              if (a.href === location.href) return
-              open(new URL(a.href).pathname).then(ok => ok ? history.pushState({slimserve: true}, "", a.href) : location.assign(a.href))
+              // Read now: the open's patch can reuse this <a> for another folder and change its href.
+              const href = a.href
+              if (href === location.href) return
+              open(new URL(href).pathname).then(ok => ok ? history.pushState({slimserve: true}, "", href) : location.assign(href))
             }
             document.addEventListener("click", this.onClick)
             onPop = () => open(location.pathname).then(ok => ok || location.reload())
