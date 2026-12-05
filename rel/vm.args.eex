@@ -1,2 +1,4 @@
 ## No epmd: every node listens for the cluster on 4370, so a NetworkPolicy can name the port.
 -start_epmd false -erl_epmd_port 4370
+## The VM sizes its port table from the open-file limit, which Docker can set near 1e9: past 2 GiB at boot.
++Q 65536

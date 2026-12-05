@@ -106,6 +106,17 @@ SHALL reach it without taking that port.
 - **THEN** each lists the other
 - **AND** each listens on 4370 and nothing listens on 4369
 
+### Requirement: Port table independent of the open-file limit
+
+A release SHALL cap its port table at 65536 whatever the open-file limit, so a container given a
+huge open-file limit still boots under a 512 MiB memory limit.
+
+#### Scenario: A container with an open-file limit of 1048576 boots under 512 MiB with a port limit of 65536
+
+- **WHEN** a container starts from the image with `--ulimit nofile=1048576 --memory 512m`
+- **THEN** `/.app/healthz` answers 200
+- **AND** `:erlang.system_info(:port_limit)` in the release answers 65536
+
 ### Requirement: Distribution off by default
 
 A container started from the image SHALL take no cluster connection unless the operator sets

@@ -52,6 +52,20 @@ jobs:
           tags: slimserve:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # Without +Q in vm.args the VM sizes its port table from the open-file limit, which Docker can set near 1e9.
+      - name: A container with an open-file limit of 1048576 boots under 512 MiB with a port limit of 65536
+        run: |
+          docker run -d --name portcap --ulimit nofile=1048576 --memory 512m -p 127.0.0.1::8080 slimserve:ci >/dev/null
+          port=$(docker port portcap 8080/tcp | head -n 1 | sed 's/.*://')
+          code=000
+          for _ in $(seq 1 100); do
+            code=$(curl -s -m 2 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/.app/healthz" || true)
+            [ "$code" = 200 ] && break
+            sleep 0.3
+          done
+          [ "$code" = 200 ] || { echo "/.app/healthz answered $code"; docker logs portcap 2>&1 | tail -n 20; exit 1; }
+          limit=$(docker exec portcap /app/bin/slimserve eval 'IO.puts(:erlang.system_info(:port_limit))' | tail -n 1)
+          [ "$limit" = 65536 ] || { echo "port_limit is $limit, want 65536"; exit 1; }
       - uses: azure/setup-helm@v5
         with:
           version-file: .tool-versions
