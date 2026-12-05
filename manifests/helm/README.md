@@ -85,7 +85,9 @@ a browser upload still in flight is cut too, and the user sends it again.
 Set `auth.username`, `auth.password` and a fixed `auth.secretKeyBase` (`openssl rand -base64 48`)
 to put the site behind a login. `auth.enabled: true` makes all three required. `auth.writePassword`
 turns on editing from the browser, and must differ from `auth.password`. Without a viewer login,
-anyone can browse, and only the write password can edit.
+anyone can browse, and only the write password can edit. A login holds for `auth.sessionDays` days
+(30 by default), then the browser must log in again. The first release with `auth.sessionDays` logs
+every current login out once, because older session cookies carry no login time.
 
 The chart puts the passwords and `auth.secretKeyBase`, and the S3 keys and cluster cookie below, in
 the `<release>-runtime` Secret. `auth.username` is a plain environment value in the Deployment.

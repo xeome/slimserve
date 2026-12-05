@@ -3,14 +3,16 @@
 ## Purpose
 
 These rules hold for the whole app: how many nodes may serve, and how fast what one shows follows
-a change. Four cases are not required. An open page need not follow writers to the bucket other
+a change. Five cases are not required. An open page need not follow writers to the bucket other
 than SlimServe, because only SlimServe should write the bucket. So a direct bucket edit shows on a
 page loaded after the cached listing expires, at most 10 minutes after it was filled. And an
 upload whose answer was lost while still in flight may look missing until that expiry. On local
 storage, a folder made inside a folder made at the same moment, by `mkdir -p` for example, may not
 follow the disk on an open page until the app restarts. A page load still lists it, because a local
 listing is read from disk. And an upload still in progress over the page's live connection when a
-node shuts down is cut, so the user sends it again.
+node shuts down is cut, so the user sends it again. A page open when its login passes
+`SLIMSERVE_SESSION_DAYS` is not cut at that moment: it loses write rights at its next write, and
+its folder opens keep working until it reloads or reconnects.
 
 ## Requirements
 
@@ -136,3 +138,25 @@ A node started with distribution on and no `RELEASE_COOKIE` SHALL refuse to star
 
 - **WHEN** a container starts with `RELEASE_DISTRIBUTION=sname` and no `RELEASE_COOKIE`
 - **THEN** it exits non-zero before it listens on 4370
+
+### Requirement: Login age on every node
+
+Every node SHALL judge a login's age by the login time signed into its session cookie, so all
+replicas end a login at the same age, and clock skew between nodes moves that end only by the
+skew.
+
+#### Scenario: A login made on one node ends on another node at the same age
+
+- **WHEN** `SLIMSERVE_SESSION_DAYS` is 30, a browser logs in on one node, and asks another node for
+  `/` 31 days later
+- **THEN** the second node sends it to the login page
+
+### Requirement: No login time on any node
+
+Every node SHALL send a session with no login time to the login page, as the login spec's Login age
+rule states.
+
+#### Scenario: A session with no login time gets the login page on any node
+
+- **WHEN** a browser sends a session cookie that holds the login digest and no login time
+- **THEN** every node sends it to the login page

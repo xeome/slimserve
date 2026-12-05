@@ -18,6 +18,8 @@ defmodule SlimServeWeb.Login do
 
   @session_key "login"
   @write_key "write"
+  # Wall-clock seconds, so every node reads the same login time from the cookie.
+  @issued_key "issued_at"
 
   def on?, do: Application.get_env(:slimserve, :login) != nil
 
@@ -54,12 +56,14 @@ defmodule SlimServeWeb.Login do
   A second login keeps the name, because the pages opened after the first one carry it.
   """
   def put_grant(conn, :login),
-    do: conn |> delete_session(@write_key) |> put_session(@session_key, digest()) |> name_sockets()
+    do: conn |> delete_session(@write_key) |> put_session(@session_key, digest()) |> issue() |> name_sockets()
 
   def put_grant(conn, :write) do
     conn = if on?(), do: put_grant(conn, :login), else: conn
-    conn |> put_session(@write_key, write_digest()) |> name_sockets()
+    conn |> put_session(@write_key, write_digest()) |> issue() |> name_sockets()
   end
+
+  defp issue(conn), do: put_session(conn, @issued_key, System.os_time(:second))
 
   defp name_sockets(conn) do
     socket_id =
@@ -80,12 +84,18 @@ defmodule SlimServeWeb.Login do
 
   defp mac(text), do: :crypto.mac(:hmac, :sha256, SlimServeWeb.Endpoint.config(:secret_key_base), text)
 
-  defp logged_in?(session), do: Plug.Crypto.secure_compare(session[@session_key] || "", digest())
+  defp logged_in?(session), do: fresh?(session) and Plug.Crypto.secure_compare(session[@session_key] || "", digest())
 
   def write?(session) do
-    write_on?() and Plug.Crypto.secure_compare(session[@write_key] || "", write_digest()) and
+    write_on?() and fresh?(session) and Plug.Crypto.secure_compare(session[@write_key] || "", write_digest()) and
       (not on?() or logged_in?(session))
   end
+
+  # Use does not extend a login.
+  defp fresh?(%{@issued_key => issued}) when is_integer(issued),
+    do: System.os_time(:second) - issued < Application.get_env(:slimserve, :session_days, 30) * 86_400
+
+  defp fresh?(_session), do: false
 
   @impl Plug
   def init(opts), do: opts

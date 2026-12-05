@@ -62,6 +62,7 @@ Everything is set through environment variables.
 | `SECRET_KEY_BASE` | random per start | Signs the session cookie. Required with a login. |
 | `SLIMSERVE_USERNAME`, `SLIMSERVE_PASSWORD` | unset | Put every page behind a login. Set both or neither. |
 | `SLIMSERVE_WRITE_PASSWORD` | unset | Turns on editing from the browser. Must differ from `SLIMSERVE_PASSWORD`. |
+| `SLIMSERVE_SESSION_DAYS` | `30` | Days a login, viewer or write, holds before the browser must log in again. |
 | `SLIMSERVE_UPLOAD_MAX_MB` | `100` | The largest upload. |
 | `SLIMSERVE_UPLOAD_TYPES` | any | Comma-separated extensions to accept, such as `jpg,png,pdf`. |
 | `SLIMSERVE_THUMB_MAX_DIM` | `250` | The longest side of a thumbnail, in pixels. |
@@ -73,7 +74,10 @@ Everything is set through environment variables.
 ### Login
 
 With `SLIMSERVE_USERNAME` and `SLIMSERVE_PASSWORD` set, every page asks for them. Setting only one
-refuses to start. Changing the password logs everyone out.
+refuses to start. A login holds for `SLIMSERVE_SESSION_DAYS` days from the moment the user logs
+in, and using the site does not extend it. Changing the password or `SECRET_KEY_BASE` logs
+everyone out. The first release with `SLIMSERVE_SESSION_DAYS` logs every current login out once,
+because older session cookies carry no login time.
 
 Set a fixed `SECRET_KEY_BASE` whenever there is a login: `openssl rand -base64 48` makes one. The
 server refuses to start with a login and without the key, because a fresh key on each start would

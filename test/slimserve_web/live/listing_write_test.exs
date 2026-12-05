@@ -16,7 +16,8 @@ defmodule SlimServeWeb.ListingWriteTest do
     Application.put_env(:slimserve, :write_password, "wpass")
 
     on_exit(fn ->
-      for key <- [:root, :write_password, :upload_max_bytes, :upload_types], do: Application.delete_env(:slimserve, key)
+      for key <- [:root, :write_password, :upload_max_bytes, :upload_types, :session_days],
+          do: Application.delete_env(:slimserve, key)
     end)
 
     start_supervised!({SlimServe.Watcher, root: root})
@@ -540,6 +541,26 @@ defmodule SlimServeWeb.ListingWriteTest do
         Application.put_env(:slimserve, :write_password, "wpass")
         {:ok, view, _html} = live(writer, "/")
         Application.put_env(:slimserve, :write_password, "changed")
+        view
+      end
+
+      each_alone(open, ["a.txt", "sub"])
+      assert tree(root) == before
+    end
+
+    test "Scenario: An open write page stops writing once its session passes the maximum age", %{
+      writer: writer,
+      root: root
+    } do
+      File.write!(Path.join(root, "a.txt"), "a")
+      File.write!(Path.join(root, "sub/x.txt"), "x")
+      before = tree(root)
+
+      open = fn ->
+        Application.delete_env(:slimserve, :session_days)
+        {:ok, view, _html} = live(writer, "/")
+        assert has_element?(view, "#write-bar")
+        Application.put_env(:slimserve, :session_days, 0)
         view
       end
 
