@@ -58,8 +58,28 @@ for an image file larger than the configured input size, without decoding it.
 
 - **WHEN** a directory holds an image, a text file and an image over the input size limit
 - **THEN** its listing shows one thumbnail, for the image, and its URL answers a WebP
-- **AND** the URL changes with the image's modified time and size, so a file still being copied
-  is fetched again once it lands
+- **AND** after the image is overwritten with one of another size, the listing shows a new URL,
+  which answers the new picture
+
+### Requirement: Thumbnail caching in the browser
+
+The listing's thumbnail URL SHALL name a version that changes with the file's path, inode, times
+and size, or an S3 object's key and ETag, and with the configured thumbnail size. A thumbnail answer
+SHALL carry an ETag of its bytes, and `cache-control: private, max-age` of up to one day when the
+URL names the current version, else `private, no-cache`. A matching `If-None-Match` SHALL answer
+304. A same-second, same-size overwrite keeps the version, so its old thumbnail can show for a day.
+
+#### Scenario: A thumbnail is cached by the browser for up to a day
+
+- **WHEN** a client fetches the thumbnail URL that the listing shows for `a.png`
+- **THEN** the answer carries `cache-control: private, max-age=86400` and an ETag
+- **AND** the same thumbnail fetched with `v=old` carries `cache-control: private, no-cache` and
+  the same ETag
+
+#### Scenario: A revalidated thumbnail answers 304
+
+- **WHEN** a client requests a thumbnail with `If-None-Match` set to the ETag of its last answer
+- **THEN** the answer is 304 with no body
 
 ### Requirement: Thumbnail cache
 
@@ -130,3 +150,27 @@ be made.
 - **WHEN** the server starts and the cache directory cannot be made
 - **THEN** the cache still starts
 - **AND** a stored thumbnail is dropped and a lookup misses
+
+### Requirement: Thumbnail age
+
+The system SHALL render a thumbnail again when its stored copy was made a day ago or more. When
+that render fails, the system SHALL serve the stored copy with `max-age=0`. A HEAD on a stored copy
+a day old or more SHALL render nothing and SHALL answer from the stored copy with `max-age=0`.
+
+#### Scenario: A thumbnail entry older than a day is rendered again
+
+- **WHEN** a client requests a thumbnail whose stored copy was made a day ago
+- **THEN** the answer is a new rendering of the image
+- **AND** the next request answers `x-cache: hit` with the new rendering
+
+#### Scenario: An old thumbnail whose source no longer renders is served with max-age=0
+
+- **WHEN** a client requests a thumbnail whose stored copy was made a day ago, and the source file now holds the text `not an image`
+- **THEN** the answer is the stored copy
+- **AND** it carries `cache-control` with `max-age=0`
+
+#### Scenario: A HEAD on an old thumbnail renders nothing
+
+- **WHEN** a client sends a HEAD for a thumbnail whose stored copy was made a day ago
+- **THEN** the answer is 200 with `cache-control` `max-age=0`
+- **AND** the stored copy is unchanged on disk

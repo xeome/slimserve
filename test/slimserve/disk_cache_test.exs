@@ -104,6 +104,29 @@ defmodule SlimServe.DiskCacheTest do
     send(sender, :stop)
   end
 
+  test "a replace counts the entry it writes over once", %{tmp_dir: dir, test: name} do
+    cache = start(name, dir, 250)
+    DiskCache.put(cache, key("a"), String.duplicate("a", 100))
+    DiskCache.replace(cache, key("a"), String.duplicate("A", 100))
+    _ = :sys.get_state(cache)
+
+    assert {:ok, _tmp} = DiskCache.reserve(cache, 150)
+    assert File.read(Path.join(dir, key("a") <> ".bin")) == {:ok, String.duplicate("A", 100)}
+  end
+
+  test "a replace past the cap evicts the oldest other entry", %{tmp_dir: dir, test: name} do
+    cache = start(name, dir, 250)
+    for char <- ~w(a b), do: DiskCache.put(cache, key(char), String.duplicate(char, 100))
+    _ = :sys.get_state(cache)
+    age(dir, "b", 60)
+
+    DiskCache.replace(cache, key("a"), String.duplicate("A", 200))
+    _ = :sys.get_state(cache)
+
+    assert File.ls!(dir) == [key("a") <> ".bin"]
+    assert File.read!(Path.join(dir, key("a") <> ".bin")) == String.duplicate("A", 200)
+  end
+
   test "Scenario: A file larger than the whole cache is not kept and evicts nothing", %{tmp_dir: dir, test: name} do
     cache = start(name, dir, 100)
     DiskCache.release(cache, fill(cache, "a", "abc"))

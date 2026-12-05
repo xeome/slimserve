@@ -1177,23 +1177,12 @@ defmodule SlimServeWeb.ListingLive do
   defp inspected(socket, entry) do
     row = row(socket, entry)
     ext = entry.name |> Path.extname() |> String.trim_leading(".") |> String.upcase()
-    Map.merge(row, %{ext: ext, dims: entry.thumb && dims(socket.assigns.segments ++ [entry.name], entry.thumb)})
-  end
+    dims = entry.thumb && ThumbCache.size(entry.thumb)
 
-  defp dims(path, version) do
-    max_dim = Application.fetch_env!(:slimserve, :thumb_max_dim)
-
-    key =
-      if Storage.s3?() do
-        ThumbCache.key(Enum.join(path, "/"), version, max_dim)
-      else
-        with {:file, file} when is_binary(file) <- Storage.resolve(path),
-             {:ok, stat} <- File.stat(file, time: :posix),
-             do: ThumbCache.key(file, stat, max_dim),
-             else: (_ -> nil)
-      end
-
-    key && ThumbCache.size(key)
+    # With no size the server has no entry, but the browser may hold the listing URL's copy for a day.
+    # A URL without v= is answered no-cache, so the browser asks, and the server renders and stores again.
+    thumb = if(row.thumb && !dims, do: row.href <> "?thumb=1", else: row.thumb)
+    Map.merge(row, %{ext: ext, dims: dims, thumb: thumb})
   end
 
   defp kind_line(%{kind: :folder, size: size}), do: Enum.join(["Folder", size], " · ")

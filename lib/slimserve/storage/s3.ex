@@ -15,6 +15,7 @@ defmodule SlimServe.Storage.S3 do
   alias SlimServe.Storage.S3.Client
   alias SlimServe.Storage.S3.Metadata
   alias SlimServe.Storage.S3.Mutations
+  alias SlimServe.ThumbCache
   alias SlimServe.Thumbnail
 
   @impl true
@@ -132,6 +133,7 @@ defmodule SlimServe.Storage.S3 do
   defp entries(prefix, objects, prefixes) do
     folders = for p <- prefixes, do: binary_part(p, byte_size(prefix), byte_size(p) - byte_size(prefix) - 1)
     thumb_max_file_bytes = Application.fetch_env!(:slimserve, :thumb_max_file_bytes)
+    thumb_max_dim = Application.fetch_env!(:slimserve, :thumb_max_dim)
 
     files =
       for %{key: key} = object <- objects,
@@ -142,7 +144,10 @@ defmodule SlimServe.Storage.S3 do
           dir?: false,
           size: object.size,
           mtime: object.mtime,
-          thumb: if(Thumbnail.image?(name) and object.size <= thumb_max_file_bytes, do: String.trim(object.etag, ~s(")))
+          thumb:
+            if(Thumbnail.image?(name) and object.size <= thumb_max_file_bytes,
+              do: ThumbCache.key(key, object.etag, thumb_max_dim)
+            )
         }
       end
 

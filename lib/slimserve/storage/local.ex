@@ -8,6 +8,7 @@ defmodule SlimServe.Storage.Local do
   alias SlimServe.Ignore
   alias SlimServe.Root
   alias SlimServe.Storage
+  alias SlimServe.ThumbCache
   alias SlimServe.Thumbnail
 
   @impl true
@@ -27,6 +28,7 @@ defmodule SlimServe.Storage.Local do
   @impl true
   def list(segments) do
     thumb_max_file_bytes = Application.fetch_env!(:slimserve, :thumb_max_file_bytes)
+    thumb_max_dim = Application.fetch_env!(:slimserve, :thumb_max_dim)
 
     with {:dir, dir} <- resolve(segments),
          {:ok, names} <- File.ls(dir) do
@@ -41,10 +43,11 @@ defmodule SlimServe.Storage.Local do
             dir?: kind == :dir,
             size: stat.size,
             mtime: stat.mtime,
-            # The same rule as the thumbnail route, so the listing asks only for thumbnails it can get.
+            # The same rule and key as the thumbnail route, so the listing asks only for thumbnails it
+            # can get, and the route knows a URL that names the current file.
             thumb:
               if(kind == :file and Thumbnail.image?(abs) and stat.size <= thumb_max_file_bytes,
-                do: "#{stat.mtime}-#{stat.size}"
+                do: ThumbCache.key(abs, stat, thumb_max_dim)
               )
           }
         end
