@@ -2,3 +2,5 @@
 -start_epmd false -erl_epmd_port 4370 -dist_listen false
 ## The helper VM sizes its own port table from the open-file limit.
 +Q 65536
+## Covers only this helper's own file names: rpc and remote evaluate on the node, which sets its own.
++fnui

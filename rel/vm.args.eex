@@ -2,3 +2,5 @@
 -start_epmd false -erl_epmd_port 4370
 ## The VM sizes its port table from the open-file limit, which Docker can set near 1e9: past 2 GiB at boot.
 +Q 65536
+## File names are UTF-8, and a name that is not is skipped without a log line.
++fnui

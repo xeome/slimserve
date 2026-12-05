@@ -29,7 +29,8 @@ directory. A task that starts no server MUST load its configuration without a ro
 ### Requirement: Directory listing
 
 A listing SHALL show exactly the entries the server would serve whose names are valid UTF-8,
-folders first and then by name, under the app's content security policy.
+folders first and then by name, under the app's content security policy, and in the release SHALL
+log nothing for a name it leaves out.
 
 #### Scenario: The listing links exactly the entries a GET serves, folders first
 
@@ -54,6 +55,12 @@ folders first and then by name, under the app's content security policy.
 - **WHEN** a client requests a listing
 - **THEN** its content security policy holds `base-uri 'self'` and `frame-ancestors 'self'`
 - **AND** it holds no script nonce
+
+#### Scenario: In the release, a non-ASCII name lists and downloads, and a non-UTF-8 name is left out with no log line
+
+- **WHEN** a folder on a release server holds `é.txt` and a file whose name holds the byte 0xFF
+- **THEN** its listing holds `é.txt` alone, and a GET for `é.txt` answers its bytes
+- **AND** the server logs nothing about the other name
 
 ### Requirement: Listing views
 
