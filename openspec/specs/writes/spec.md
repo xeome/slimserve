@@ -254,9 +254,10 @@ the confirm bar.
 ### Requirement: Upload settings
 
 Uploads SHALL be at most `SLIMSERVE_UPLOAD_MAX_MB`, default 100, and only of the
-`SLIMSERVE_UPLOAD_TYPES` extensions when it is set, judged by the file's name in any case. A
-rename SHALL keep a file on that list. A server SHALL refuse to boot when the list names no
-extension, or one with no known MIME type.
+`SLIMSERVE_UPLOAD_TYPES` extensions when it is set, judged by the file's name in any case. With that
+list set, a move or rename SHALL keep a file's extension, judged in any letter case, or give it
+one on that list. A server SHALL refuse to boot when the list names no extension, or one with no
+known MIME type.
 
 #### Scenario: Uploads default to 100 MB of any type
 
@@ -298,6 +299,12 @@ extension, or one with no known MIME type.
 - **WHEN** only jpg is allowed and a writer renames a jpg file to an HTML name, and then to an
   upper-case JPG name
 - **THEN** the first rename changes nothing, and the second renames the file
+
+#### Scenario: A file off the type list moves when it keeps its extension
+
+- **WHEN** only txt and jpg are allowed and a writer moves `x.svg` into `sub`, and then renames it
+  to `x`
+- **THEN** the move puts the file at `sub/x.svg`, and the rename changes nothing
 
 ### Requirement: Write refusals
 

@@ -47,7 +47,7 @@ defmodule SlimServe.Storage.S3.Mutations do
 
   def move(segments, from, parent, name) do
     with {kind, _found} = source when kind in [:dir, :file] <- S3.resolve(segments ++ [from], true),
-         true <- kind == :dir or Storage.upload_type?(name),
+         true <- Storage.kept_type?(kind, from, name),
          {:ok, dest} <- fresh(parent, name, kind == :dir) do
       move_source(source, dest, segments ++ [from], parent ++ [name])
     else
