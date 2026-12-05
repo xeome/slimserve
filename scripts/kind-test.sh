@@ -20,6 +20,7 @@ install -m 600 /dev/null "$KUBECONFIG"
 step=setup
 made_cluster=
 made_nodist=
+pf=
 
 on_exit() {
   local status=$?
@@ -39,6 +40,7 @@ on_exit() {
       kubectl logs -n s3 deploy/s3 --tail=30 || true
     fi
   fi
+  [ -z "$pf" ] || kill "$pf" 2>/dev/null || true
   [ -z "$made_nodist" ] || docker rm -f "$nodist" >/dev/null 2>&1 || true
   [ -z "$made_cluster" ] || kind delete cluster --name "$cluster" --kubeconfig "$KUBECONFIG" >/dev/null 2>&1 || true
   rm -rf "$tmp"
@@ -145,13 +147,15 @@ releases=$(helm list -n "$ns" -q)
 [ "$(wc -w <<<"$releases")" = 2 ] || { echo "releases: $releases"; exit 1; }
 all=()
 s3_pod=
+local_pods=()
 for release in $releases; do
   read -ra pods <<<"$(kubectl get pods -n "$ns" -l "app=$release-main" -o jsonpath='{.items[*].metadata.name}')"
   [ "${#pods[@]}" = 2 ] || { echo "$release has ${#pods[@]} pods, not 2"; exit 1; }
   all+=("${pods[@]}")
-  if helm get values "$release" -n "$ns" -o json | grep -q '"backend":"s3"'; then s3_pod=${pods[0]}; fi
+  if helm get values "$release" -n "$ns" -o json | grep -q '"backend":"s3"'; then s3_pod=${pods[0]}; else local_pods+=("${pods[@]}"); fi
 done
 [ -n "$s3_pod" ] || { echo "no release has storage.backend s3"; exit 1; }
+[ "${#local_pods[@]}" = 2 ] || { echo "no release has local storage"; exit 1; }
 
 begin "Erlang cluster"
 rpc_all 1 'IO.puts(length(Node.list()))' "${all[@]}"
@@ -159,5 +163,45 @@ rpc_all 1 'IO.puts(length(Node.list()))' "${all[@]}"
 begin "S3 reachable"
 rpc_all true 'IO.puts(match?({:ok, _}, SlimServe.Storage.list([])))' "$s3_pod"
 
+begin "In the release, a non-ASCII name lists and downloads, and a non-UTF-8 name is left out with no log line"
+pod=${local_pods[0]}
+# The code stays ASCII: 0xFF is a byte no UTF-8 name holds.
+kubectl exec -n "$ns" "$pod" -- /app/bin/slimserve rpc '
+  File.mkdir!("/data/non-utf8")
+  File.write!("/data/non-utf8/\u00e9.txt", "accent")
+  File.write!(<<"/data/non-utf8/bad-", 0xFF, ".txt">>, "bad")'
+listed=$(kubectl exec -n "$ns" "$pod" -- /app/bin/slimserve rpc \
+  'IO.puts(match?({:ok, [%{name: "\u00e9.txt"}]}, SlimServe.Storage.list(["non-utf8"])))' | tail -n 1)
+[ "$listed" = true ] || { echo "the listing is not exactly é.txt"; exit 1; }
+kubectl port-forward -n "$ns" "pod/$pod" :8080 >"$tmp/port-forward" 2>&1 &
+pf=$!
+lport=
+for _ in $(seq 1 50); do
+  lport=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$tmp/port-forward")
+  [ -n "$lport" ] && break
+  sleep 0.2
+done
+[ -n "$lport" ] || { cat "$tmp/port-forward"; exit 1; }
+body=$(curl -fsS -m 10 "http://127.0.0.1:$lport/non-utf8/%C3%A9.txt")
+[ "$body" = accent ] || { echo "é.txt downloaded as: $body"; exit 1; }
+# Before the marker request, so a log line from rendering the listing is caught too.
+page=$(curl -fsS -m 10 "http://127.0.0.1:$lport/non-utf8/")
+[[ $page == *'href="/non-utf8/%C3%A9.txt"'* ]] || { echo "the listing page does not link é.txt"; exit 1; }
+[[ $page != *bad-* ]] || { echo "the listing page shows the non-UTF-8 name"; exit 1; }
+# The logger is asynchronous: once this request's line shows, a warning from the list above has too.
+curl -s -m 10 -o /dev/null "http://127.0.0.1:$lport/non-utf8/end-of-check" || true
+# Whole logs into a variable, since grep -q on a pipe can kill kubectl and fail the pipeline.
+for _ in $(seq 1 50); do
+  logs=$(kubectl logs -n "$ns" "$pod")
+  [[ $logs == *'GET /non-utf8/end-of-check'* ]] && break
+  sleep 0.2
+done
+[[ $logs == *'GET /non-utf8/end-of-check'* ]] || { echo "the marker request never logged"; exit 1; }
+# Only $pod lists the folder; the other pod shares /data, but its watcher logs no names.
+! grep 'Non-unicode filename' <<<"$logs" || { echo "$pod logged the non-UTF-8 name"; exit 1; }
+kubectl exec -n "$ns" "$pod" -- /app/bin/slimserve rpc '
+  File.rm!(<<"/data/non-utf8/bad-", 0xFF, ".txt">>)
+  File.rm_rf!("/data/non-utf8")' >/dev/null
+
 step=done
-echo "PASS: both shapes installed, probed, clustered, and S3 answered"
+echo "PASS: both shapes installed, probed, clustered, S3 answered, and non-UTF-8 names stayed quiet"

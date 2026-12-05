@@ -47,18 +47,15 @@ RUN mix release
 
 FROM ${RUNNER_IMAGE} AS final
 
-# inotify-tools: SlimServe.Watcher runs inotifywait for the live listing.
+# inotify-tools: SlimServe.Watcher runs inotifywait for the live listing. No libncurses6: ldd on every
+# ELF file of the release finds only libtinfo6 from ncurses, which the base image already has.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends libstdc++6 openssl libncurses6 locales ca-certificates inotify-tools \
+  && apt-get install -y --no-install-recommends libstdc++6 openssl ca-certificates inotify-tools \
   && rm -rf /var/lib/apt/lists/*
 
-# A UTF-8 locale, or the VM reads file names as latin1 and mangles non-ASCII names in a listing.
-RUN sed -i '/en_US.UTF-8/s/^# //g' /etc/locale.gen \
-  && locale-gen
-
-ENV LANG=en_US.UTF-8
-ENV LANGUAGE=en_US:en
-ENV LC_ALL=en_US.UTF-8
+# Built into glibc, so stdout, logs and rpc output print non-ASCII names as UTF-8. +fnui in
+# rel/vm.args.eex covers the file names themselves.
+ENV LANG=C.UTF-8
 
 # The same non-root uid as the Go image, so a volume prepared for one works with the other.
 RUN groupadd --gid 1001 slimserve \
