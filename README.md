@@ -133,10 +133,11 @@ pins them there.
   login, and over plain HTTP with `SLIMSERVE_HTTPS=true`. Neither reaches the bucket.
 - Set `SLIMSERVE_TRUSTED_PROXIES` to the proxies' own addresses or the proxy pods' CIDR, such as
   `10.42.7.0/28` or `10.0.0.5, 10.0.0.6`. Without it the login rate limit sees every client as the
-  proxy. With it, the client is the right-most `X-Forwarded-For` address that is not a trusted
-  proxy, so a client cannot forge its own. Never list a range that also holds clients: a client
-  inside it counts as a proxy, so it can forge its address and dodge the limit. The limit spans
-  every replica, a moment late.
+  proxy, and, with login or the write password on, the first request with `X-Forwarded-For` logs a
+  warning that names the setting. With it, the client is the right-most `X-Forwarded-For` address
+  that is not a trusted proxy, so a client cannot forge its own. Never list a range that also holds
+  clients: a client inside it counts as a proxy, so it can forge its address and dodge the limit.
+  The limit spans every replica, a moment late.
 - The replicas cluster on port 4370, with no epmd. Open 4370 between the pods only, never on the
   public Service. To cluster, set on every replica:
   - `RELEASE_DISTRIBUTION=name`.

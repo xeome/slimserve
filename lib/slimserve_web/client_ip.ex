@@ -9,6 +9,12 @@ defmodule SlimServeWeb.ClientIp do
 
   import Bitwise
 
+  alias SlimServeWeb.Login
+
+  require Logger
+
+  @warned {__MODULE__, :warned}
+
   @impl true
   def init(opts), do: opts
 
@@ -21,9 +27,28 @@ defmodule SlimServeWeb.ClientIp do
       hops = conn |> Plug.Conn.get_req_header("x-forwarded-for") |> Enum.join(",") |> String.split(",")
       %{conn | remote_ip: client(Enum.reverse(hops), conn.remote_ip, conn.remote_ip, trusted)}
     else
+      warn_once(conn, trusted)
       conn
     end
   end
+
+  # A proxy in front makes every client one address to the login limit.
+  # ponytail: two first requests at once can both warn; harmless for a log line.
+  defp warn_once(conn, []) do
+    if not :persistent_term.get(@warned, false) and Plug.Conn.get_req_header(conn, "x-forwarded-for") != [] and
+         (Login.on?() or Login.write_on?()) do
+      :persistent_term.put(@warned, true)
+
+      Logger.warning(
+        "a request from #{:inet.ntoa(conn.remote_ip)} carries X-Forwarded-For, but SLIMSERVE_TRUSTED_PROXIES is empty. " <>
+          "If a proxy sits in front of this node, set SLIMSERVE_TRUSTED_PROXIES to its addresses, or the login rate " <>
+          "limit sees every client behind it as one; if none does, a client sent this header and you can ignore " <>
+          "this warning (README, Running several replicas)"
+      )
+    end
+  end
+
+  defp warn_once(_conn, _trusted), do: :ok
 
   # Every hop trusted: the left-most is the client. An entry that is not an address ends the walk at the peer.
   defp client([], last, _peer, _trusted), do: last

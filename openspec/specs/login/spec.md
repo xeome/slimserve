@@ -132,7 +132,9 @@ others a moment later. On one node the limit MUST hold under parallel attempts.
 The login rate limit SHALL take the client to be the peer, unless the peer is in
 `SLIMSERVE_TRUSTED_PROXIES`, a comma list of addresses and CIDRs. Then the client SHALL be the
 right-most `X-Forwarded-For` address that is not a trusted proxy. A `SLIMSERVE_TRUSTED_PROXIES`
-entry that is not an address or CIDR SHALL refuse the boot.
+entry that is not an address or CIDR SHALL refuse the boot. With it empty and login or the write
+password on, a node SHALL warn once, naming `SLIMSERVE_TRUSTED_PROXIES` and the peer, at its first
+request with `X-Forwarded-For`.
 
 #### Scenario: A spoofed X-Forwarded-For from an untrusted peer is ignored, and one from a trusted proxy is used
 
@@ -141,6 +143,13 @@ entry that is not an address or CIDR SHALL refuse the boot.
 - **THEN** a login through that proxy as 198.18.0.1 answers 429, and one as 198.18.0.2 logs in
 - **AND** 10 wrong logins from the untrusted 198.18.0.3, each with another `X-Forwarded-For`,
   make its 11th answer 429
+
+#### Scenario: A request with X-Forwarded-For and no trusted proxies logs one warning naming SLIMSERVE_TRUSTED_PROXIES
+
+- **WHEN** login is on, `SLIMSERVE_TRUSTED_PROXIES` is unset, and two requests come from 10.1.2.3
+  with `X-Forwarded-For: 198.18.0.1`
+- **THEN** the first logs a warning naming `SLIMSERVE_TRUSTED_PROXIES` and 10.1.2.3, and the second
+  logs nothing
 
 #### Scenario: A SLIMSERVE_TRUSTED_PROXIES entry that is not an address or CIDR refuses to boot and names it
 

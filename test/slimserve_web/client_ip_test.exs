@@ -2,6 +2,8 @@ defmodule SlimServeWeb.ClientIpTest do
   # Not async: the login and the trusted proxies are application env.
   use SlimServeWeb.ConnCase, async: false
 
+  import ExUnit.CaptureLog
+
   setup %{conn: conn} do
     Application.put_env(:slimserve, :login, {"user", "pass"})
     Application.put_env(:slimserve, :trusted_proxies, [{{10, 0, 0, 0}, 8}])
@@ -18,6 +20,8 @@ defmodule SlimServeWeb.ClientIpTest do
   defp text(ip), do: ip |> :inet.ntoa() |> List.to_string()
 
   defp forwarded(conn, lines), do: %{conn | req_headers: Enum.map(lines, &{"x-forwarded-for", &1}) ++ conn.req_headers}
+
+  defp logged(conn), do: capture_log(fn -> SlimServeWeb.ClientIp.call(conn, []) end)
 
   defp login(conn, password \\ "wrong"), do: post(conn, "/.app/login", %{"username" => "user", "password" => password})
 
@@ -54,6 +58,34 @@ defmodule SlimServeWeb.ClientIpTest do
   test "a forged first X-Forwarded-For line does not hide the client the proxy added", %{conn: proxy} do
     a = text(ip())
     assert after_ten_failures(fn -> forwarded(proxy, [text(ip()), a]) end, forwarded(proxy, [text(ip()), a])) == 429
+  end
+
+  describe "with no trusted proxies" do
+    # The warning is once per node, so each test starts from a node that has not warned.
+    setup do
+      Application.put_env(:slimserve, :trusted_proxies, [])
+      :persistent_term.erase({SlimServeWeb.ClientIp, :warned})
+      :ok
+    end
+
+    test "Scenario: A request with X-Forwarded-For and no trusted proxies logs one warning naming SLIMSERVE_TRUSTED_PROXIES",
+         %{conn: proxy} do
+      first = logged(forwarded(proxy, [text(ip())]))
+      assert first =~ "SLIMSERVE_TRUSTED_PROXIES"
+      assert first =~ "10.1.2.3"
+      assert logged(forwarded(proxy, [text(ip())])) == ""
+    end
+
+    test "nothing logs without X-Forwarded-For, or with login and the write password off", %{conn: proxy} do
+      assert logged(proxy) == ""
+      Application.delete_env(:slimserve, :login)
+      assert logged(forwarded(proxy, [text(ip())])) == ""
+    end
+  end
+
+  test "nothing logs with X-Forwarded-For when trusted proxies are set", %{conn: proxy} do
+    :persistent_term.erase({SlimServeWeb.ClientIp, :warned})
+    assert logged(forwarded(%{proxy | remote_ip: {198, 18, 0, 1}}, [text(ip())])) == ""
   end
 
   # Some proxies, such as Azure's, write the client's port, and brackets round an IPv6 address.
