@@ -151,6 +151,19 @@ be made.
 - **THEN** the cache still starts
 - **AND** a stored thumbnail is dropped and a lookup misses
 
+### Requirement: Thumbnail cache directory
+
+The system SHALL make a thumbnail cache directory it creates readable only by its own user, and
+SHALL leave the mode of an existing directory as it is. It SHALL refuse
+a directory that is a symlink, owned by another user, or writable by group or others, at start and
+when it makes the directory again, and then answer thumbnails without the cache.
+
+#### Scenario: A cache directory another user could write to is refused
+
+- **WHEN** the server starts on a cache directory with mode 0777
+- **THEN** a stored thumbnail is dropped and a lookup misses
+- **AND** the directory stays empty
+
 ### Requirement: Thumbnail age
 
 The system SHALL render a thumbnail again when its stored copy was made a day ago or more. When
