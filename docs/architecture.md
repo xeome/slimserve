@@ -97,7 +97,8 @@ requested or its resolved path (`dir?: true` for a folder to be made, so a dir-o
 applies). It answers the name's own path, so a link is acted on as a link. `ListingLive` adds that
 a new name has nothing at it, not even a dangling link, and that an existing one resolves, so it is
 visible, that a link is renamed only within its own folder, and, with `SLIMSERVE_UPLOAD_TYPES`
-set, that a file's new name has a listed extension, whatever type the browser claimed. Every event
+set, that a file's new name keeps its extension or has a listed one, whatever type the browser
+claimed. Every event
 `ListingLive` handles but `select`, `deselect` and `filter` is a write, so an `attach_hook` on
 `handle_event` halts every other event, an unknown one too, unless
 the session's `"write"` digest, an HMAC of the write password keyed with the server secret,
