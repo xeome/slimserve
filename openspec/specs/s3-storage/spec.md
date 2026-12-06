@@ -5,7 +5,10 @@
 SlimServe can serve a private bucket of any S3-compatible store, MinIO included, instead of a
 folder on disk. This spec states the settings, how a bucket lists and downloads, how the server
 keeps the store's work low, and how writes behave on a store. How fresh a listing is across nodes,
-and after an edit made in the bucket directly, is the system spec's.
+and after an edit made in the bucket directly, is the system spec's. A folder move checks the
+folder's new name once and then moves each key as a file move does, so a folder with files made at
+the same moment under that name can be merged into, and a file uploaded or moved at the same moment
+under the target name is hidden by the folder.
 
 ## Requirements
 
@@ -45,8 +48,10 @@ stay the default.
 ### Requirement: Bucket listing
 
 A bucket listing SHALL show folders first, each folder once even where a key is both an object
-and a prefix, and drop each folder's own marker. `.slimserveignore` objects and hidden names SHALL
-work as on disk, and a key whose name is not valid UTF-8, or holds a NUL, SHALL not be listed.
+and a prefix, and drop each folder's own marker. The object at that key is neither listed nor
+served while any key is under that prefix; a GET of the name answers the folder.
+`.slimserveignore` objects and hidden names SHALL work as on disk, and a key whose name is not
+valid UTF-8, or holds a NUL, SHALL not be listed.
 
 #### Scenario: A bucket lists folders first and drops each folder's own marker
 
@@ -346,8 +351,9 @@ the store fails.
 With `SLIMSERVE_WRITE_PASSWORD` set, the server SHALL first write and remove a few objects under
 a hidden prefix of the bucket to learn which conditional writes the store
 enforces. Uploads and new folders SHALL be refused, with a warning at boot, unless the store
-refuses to overwrite an existing key. Where it ignores a stale `If-Match`, move and delete SHALL
-check the object themselves just before acting.
+refuses to overwrite an existing key. Move and delete SHALL check for themselves where the store
+did not show the guarantee the write needs (`If-Match` for the source, `If-None-Match` for the
+target).
 
 #### Scenario: The start-up check removes every version and upload it made, including those whose answer was lost
 
@@ -374,9 +380,11 @@ check the object themselves just before acting.
 
 ### Requirement: Bucket writes
 
-Writes on a bucket SHALL behave as on disk. A move SHALL be a copy then a delete, key by key, and
-files over 5 GiB SHALL copy in 5 GiB parts. A move or delete that fails part-way SHALL say so and
-leave what it did.
+Bucket writes SHALL behave as on disk, except as this spec states. A move SHALL be a copy then a
+delete, key by key, and files over 5 GiB SHALL copy in 5 GiB parts. A move or delete that fails
+part-way SHALL say so and leave what it did. Where the conditional-write check did not show that the
+store refuses to overwrite a key for the kind of write a move makes, the move checks that its target
+key is absent and then writes it. So a key written at the same moment can be overwritten.
 
 #### Scenario: On a bucket, a writer uploads, makes a folder, moves a file there and back and deletes it, and another page follows
 

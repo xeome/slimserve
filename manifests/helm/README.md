@@ -71,6 +71,17 @@ an Ingress or terminate TLS. Keep the HTTP backend private, behind a TLS termina
 terminator must pass the public `Host` through and replace any `X-Forwarded-Proto` the client sent
 with the scheme of the original request.
 
+The app trusts `X-Forwarded-Proto` from any peer, and `trustedProxies` does not limit that trust.
+So a client that reaches the app's port directly over plain HTTP can forge
+`X-Forwarded-Proto: https` or send `Host: localhost` or `Host: 127.0.0.1`. It then skips the
+redirect and passes the live socket's origin check.
+With the default `service.type: ClusterIP`, every pod in the cluster can reach the app's port, and
+above 1 replica the chart's NetworkPolicy opens the HTTP port to all. NetworkPolicy allow rules add
+up, so a second policy cannot narrow it. To let only the terminator reach HTTP, set
+`networkPolicy.enabled: false` and write a policy that admits HTTP only from the terminator, and,
+above 1 replica, port 4370 from the release's own pods. The login cookie stays secure, because its
+flag comes from `SLIMSERVE_HTTPS`, not from the header.
+
 Set `trustedProxies` to the addresses or CIDRs of that terminator and any proxy in front of it. The
 login limit then counts attempts per client address from `X-Forwarded-For`, read right to left past
 those proxies. Without it, every login through the proxy counts against the proxy's address.
@@ -90,6 +101,15 @@ turns on editing from the browser, and must differ from `auth.password`. Without
 anyone can browse, and only the write password can edit. A login holds for `auth.sessionDays` days
 (30 by default), then the browser must log in again. The first release with `auth.sessionDays` logs
 every current login out once, because older session cookies carry no login time.
+
+Browser edits never overwrite an existing name, except when two writes land at the same moment, on
+one pod or several. On local storage, an empty folder made at the same moment as a folder move or
+rename onto its name can be replaced. On S3, where the start-up check did not show that the store
+refuses to overwrite a key for the kind of write a move makes, a move checks that its target key is
+absent and then writes it, so a key written at the same moment can be overwritten. An S3 folder move
+checks the folder's new name once, so a folder with files made at the same moment under that name
+can be merged into, and a file uploaded or moved at the same moment under the target name is hidden
+by the folder.
 
 The chart puts the passwords and `auth.secretKeyBase`, and the S3 keys and cluster cookie below, in
 the `<release>-runtime` Secret. `auth.username` is a plain environment value in the Deployment.

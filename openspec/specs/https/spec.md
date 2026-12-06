@@ -3,8 +3,13 @@
 ## Purpose
 
 SlimServe speaks plain HTTP and leaves TLS to a proxy in front of it. This spec states what it
-serves by default, and what changes when an operator turns HTTPS enforcement on behind such a
-proxy.
+serves by default, and what changes when an operator turns HTTPS enforcement on behind such a proxy.
+With HTTPS on, the server trusts `X-Forwarded-Proto` from any peer, and `SLIMSERVE_TRUSTED_PROXIES`
+does not limit that trust. So a client that reaches the port directly over plain HTTP skips the
+redirect when it forges `X-Forwarded-Proto: https` or sends `Host: localhost` or `Host: 127.0.0.1`,
+and either way it also reaches the live socket, with a matching Origin or none. So the port must be
+reachable only through the proxy. The login cookie's secure flag comes from `SLIMSERVE_HTTPS`, not
+from that header.
 
 ## Requirements
 

@@ -12,7 +12,11 @@ write password lets you upload, rename, move and delete from the browser.
 ![The inspector, open on an image](docs/screenshots/inspector.png)
 
 Hidden files (any name starting with a dot) are never listed or served. A `.slimserveignore` file
-hides more, with gitignore-style patterns, in its folder and everything below it.
+hides more, with gitignore-style patterns, in its folder and everything below it. On a
+case-insensitive file system, changing the case of a name defeats each pattern that spells that
+name, and a folder move can then reveal an entry its ignore rules hid. A folder requested that way
+lists its contents, and with write rights the name can be renamed, moved, deleted or written into.
+So put the root on a case-sensitive file system.
 
 ## Quickstart
 
@@ -48,6 +52,14 @@ For Kubernetes, see the [Helm chart](manifests/helm/README.md).
 The server speaks plain HTTP. On the internet, put it behind a proxy that terminates TLS, and set
 `SLIMSERVE_HTTPS=true` and `PHX_HOST` to the hostname clients use. Do that behind any TLS proxy,
 even on a LAN.
+
+With `SLIMSERVE_HTTPS=true`, the server trusts `X-Forwarded-Proto` from any peer, and
+`SLIMSERVE_TRUSTED_PROXIES` does not limit that trust. So a client that reaches the port directly
+over plain HTTP skips the redirect when it forges `X-Forwarded-Proto: https` or sends
+`Host: localhost` or `Host: 127.0.0.1`. Either way it also reaches the live socket, with a matching
+Origin or none. Make the port reachable only through the proxy: with the proxy on the same host,
+publish it as `-p 127.0.0.1:8080:8080` in `docker run`, or `"127.0.0.1:8080:8080"` in Compose. The
+login cookie stays secure, because its flag comes from `SLIMSERVE_HTTPS`, not from the header.
 
 ## Configuration
 
@@ -91,7 +103,16 @@ dashboard at `/.app/dashboard`. With a viewer login on, the write login takes th
 Changing the write password ends every write session. Without a fixed `SECRET_KEY_BASE`, so does
 each restart.
 
-- Nothing is ever overwritten. An upload or a move onto an existing name is refused.
+- An upload or a move onto an existing name is refused. Pages of different users run in parallel,
+  so two writes at the same moment, on one node or several, can still collide in three cases:
+  - On local storage, an empty folder made at the same moment as a folder move or rename onto its
+    name can be replaced. File moves and uploads use a hard link and have no such race.
+  - On S3, where the start-up check did not show that the store refuses to overwrite a key for the
+    kind of write a move makes, a move checks that its target key is absent and then writes it. So
+    a key written at the same moment can be overwritten.
+  - On S3, a folder move checks the folder's new name once, so a folder with files made at the same
+    moment under that name can be merged into, and a file uploaded or moved at the same moment under
+    the target name is hidden by the folder.
 - There is no trash. Deleting a folder deletes everything in it, hidden files too.
 - Uploads and file moves need a file system with hard links: ext4, xfs, btrfs or overlayfs work,
   exFAT and some SMB mounts do not.
@@ -122,6 +143,10 @@ redirects to its regional host answers every request with a 502.
 
 SlimServe must be the bucket's only writer. A change made through SlimServe shows at once, on every
 node. A change made in the bucket directly can take up to 10 minutes to show.
+
+A key that is both an object and a prefix, such as `a` beside `a/b`, lists once, as a folder.
+The object at that key is neither listed nor served while any key is under that prefix; a GET of
+the name answers the folder.
 
 If the store lets a write overwrite an existing key, uploads and new folders are off, with a warning
 at start. A move or delete that fails part-way says so and leaves what it already did. The full
