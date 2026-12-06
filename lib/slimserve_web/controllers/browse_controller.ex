@@ -85,15 +85,30 @@ defmodule SlimServeWeb.BrowseController do
     end
   end
 
-  # The path comes only from Storage.resolve; the type is served with nosniff and the default-src 'self' CSP.
-  # The type comes from the requested name: a link named x.txt is text, whatever it points to.
-  # sobelow_skip ["Traversal.SendFile", "XSS.ContentType"]
+  # The path comes only from Storage.resolve. The type comes from the requested name: a link named x.txt is
+  # text, whatever it points to. Every type is served with nosniff and the app CSP.
+  # text/javascript is served as text/plain, so under nosniff no page runs it.
+  # sobelow_skip ["XSS.ContentType"]
   defp download(conn, file, name, size) do
-    conn =
-      conn
-      |> put_resp_content_type(MIME.from_path(name), nil)
-      |> put_resp_header("accept-ranges", "bytes")
+    type = MIME.from_path(name)
 
+    conn
+    |> sandbox(type)
+    |> put_resp_content_type(if(type == "text/javascript", do: "text/plain", else: type), nil)
+    |> put_resp_header("accept-ranges", "bytes")
+    |> send_ranged(file, size)
+  end
+
+  defp sandbox(conn, type) do
+    if type == "text/html" or String.ends_with?(type, ["/xml", "+xml"]) do
+      [csp] = get_resp_header(conn, "content-security-policy")
+      put_resp_header(conn, "content-security-policy", csp <> "; sandbox")
+    else
+      conn
+    end
+  end
+
+  defp send_ranged(conn, file, size) do
     case byte_range(get_req_header(conn, "range"), size) do
       {first, last} ->
         conn

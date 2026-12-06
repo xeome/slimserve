@@ -60,7 +60,8 @@ defmodule SlimServeWeb.LoginTest do
 
     test "Scenario: A refusal carries the content-security-policy header", %{conn: conn} do
       assert conn |> get("/a.txt") |> response(401)
-      assert conn |> get("/a.txt") |> get_resp_header("content-security-policy") != []
+      assert [csp] = conn |> get("/a.txt") |> get_resp_header("content-security-policy")
+      assert csp =~ "form-action 'self'"
     end
 
     test "Scenario: After logging in, the same browser gets every route", %{conn: conn} do
@@ -391,6 +392,8 @@ defmodule SlimServeWeb.LoginTest do
 
       page = logged |> html() |> get("/.app/dashboard/home")
       assert html_response(page, 200)
+      assert [csp] = get_resp_header(page, "content-security-policy")
+      assert csp =~ "form-action 'self'"
 
       Application.put_env(:slimserve, :write_password, "changed")
       assert {:error, {:redirect, %{to: "/.app/login" <> _}}} = live(page)

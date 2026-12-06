@@ -54,6 +54,7 @@ log nothing for a name it leaves out.
 
 - **WHEN** a client requests a listing
 - **THEN** its content security policy holds `base-uri 'self'` and `frame-ancestors 'self'`
+- **AND** it holds `form-action 'self'`
 - **AND** it holds no script nonce
 
 #### Scenario: In the release, a non-ASCII name lists and downloads, and a non-UTF-8 name is left out with no log line

@@ -10,9 +10,9 @@ headers, and how it answers a Range header.
 ### Requirement: File download
 
 The system SHALL send a visible file's bytes with the MIME type of its requested name, for a
-symlink too, whatever the request's Accept header, and with the same Content-Security-Policy and
-`nosniff` headers as every page. The system SHALL neither list nor serve a file it has no
-permission to read.
+symlink too, whatever the request's Accept header, and with the app's Content-Security-Policy and
+`nosniff`, except as Downloads that can run script states. The system SHALL neither list nor serve
+a file it has no permission to read.
 
 #### Scenario: A file downloads with its bytes and MIME type
 
@@ -40,6 +40,23 @@ permission to read.
 
 - **WHEN** the root holds a file whose name the app also ships, such as `favicon.ico`
 - **THEN** a GET for it answers with the root's file, because the app's own files live under `/.app`
+
+### Requirement: Downloads that can run script
+
+An HTML or XML download, SVG included, SHALL add `sandbox` to the app's Content-Security-Policy.
+So with login on, a sandboxed page's own images and CSS may answer 401, because its opaque origin
+makes them cross-site for the Lax login cookie. A name whose MIME type is `text/javascript`, such
+as `.js` or `.mjs`, SHALL be served as `text/plain`, so under `nosniff` no page runs it as script.
+
+#### Scenario: A script file downloads as plain text
+
+- **WHEN** a client requests `/x.js`
+- **THEN** the answer is 200 with `content-type: text/plain` and `x-content-type-options: nosniff`
+
+#### Scenario: An HTML or SVG download is sandboxed
+
+- **WHEN** a client requests `/x.svg`
+- **THEN** its content security policy is the app's policy followed by `sandbox`
 
 ### Requirement: Range requests
 
