@@ -66,6 +66,20 @@ defmodule SlimServe.S3DownloadTest do
     refute_received {:s3_request, :get, _key, _query}
   end
 
+  test "Scenario: A script file downloads as plain text", %{conn: conn, bucket: bucket} do
+    S3.put(bucket, "x.js", "1")
+    sent = get(conn, "/x.js")
+    assert {sent.status, sent.resp_body} == {200, "1"}
+    assert get_resp_header(sent, "content-type") == ["text/plain"]
+    assert get_resp_header(sent, "x-content-type-options") == ["nosniff"]
+
+    S3.put(bucket, "a.mjs", "2")
+    mjs = get(conn, "/a.mjs")
+    assert {mjs.status, mjs.resp_body} == {200, "2"}
+    assert get_resp_header(mjs, "content-type") == ["text/plain"]
+    assert get_resp_header(mjs, "x-content-type-options") == ["nosniff"]
+  end
+
   test "Scenario: A miss the cache has no room for streams, with the normalized range pinned to the ETag", %{
     conn: conn,
     bucket: bucket
