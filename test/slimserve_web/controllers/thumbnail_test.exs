@@ -4,6 +4,7 @@ defmodule SlimServeWeb.ThumbnailTest do
 
   import Phoenix.LiveViewTest
 
+  alias SlimServe.RenderQueue
   alias SlimServe.ThumbCache
   alias Vix.Vips.Image
   alias Vix.Vips.MutableImage
@@ -206,6 +207,41 @@ defmodule SlimServeWeb.ThumbnailTest do
 
       other = conn |> put_req_header("if-none-match", ~s("other")) |> thumb("a.png")
       assert response(other, 200) == response(first, 200)
+    end
+  end
+
+  describe "Render slots" do
+    test "Scenario: Cold thumbnails wait for a free render slot", %{conn: conn, root: root} do
+      image(root, "a.png", 100, 60)
+      # A first render on a cold VM can outlast the refute below.
+      image(root, "b.png", 100, 60)
+      assert thumb(conn, "b.png").status == 200
+      stored()
+
+      test = self()
+      slots = min(System.schedulers_online(), div(:erlang.system_info(:dirty_io_schedulers), 2))
+
+      # Supervised, so a failed test leaves no slot held for the next one.
+      holders =
+        for n <- 1..slots do
+          hold = fn ->
+            RenderQueue.run(fn ->
+              send(test, :held)
+              receive(do: (:free -> :ok))
+            end)
+          end
+
+          start_supervised!({Task, hold}, id: {:holder, n})
+        end
+
+      for _holder <- holders, do: assert_receive(:held)
+
+      start_supervised!({Task, fn -> send(test, {:answer, thumb(conn, "a.png")}) end}, id: :request)
+      refute_receive {:answer, _answer}
+      send(hd(holders), :free)
+
+      assert_receive {:answer, answer}, 5000
+      assert <<"RIFF", _::32, "WEBP", _::binary>> = response(answer, 200)
     end
   end
 

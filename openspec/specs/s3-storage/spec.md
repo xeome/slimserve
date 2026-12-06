@@ -3,12 +3,13 @@
 ## Purpose
 
 SlimServe can serve a private bucket of any S3-compatible store, MinIO included, instead of a
-folder on disk. This spec states the settings, how a bucket lists and downloads, how the server
-keeps the store's work low, and how writes behave on a store. How fresh a listing is across nodes,
-and after an edit made in the bucket directly, is the system spec's. A folder move checks the
-folder's new name once and then moves each key as a file move does, so a folder with files made at
-the same moment under that name can be merged into, and a file uploaded or moved at the same moment
-under the target name is hidden by the folder.
+folder on disk. The store SHALL honour `If-Match` on a GET, because that is how the server learns
+that an object changed in the bucket directly. This spec states the settings, how a bucket lists
+and downloads, how the server keeps the store's work low, and how writes behave on a store. How
+fresh a listing is across nodes, and after an edit made in the bucket directly, is the system
+spec's. A folder move checks the folder's new name once and then moves each key as a file move
+does, so a folder with files made at the same moment under that name can be merged into, and a file
+uploaded or moved at the same moment under the target name is hidden by the folder.
 
 ## Requirements
 
@@ -105,21 +106,21 @@ Files up to 100 MB SHALL be kept in `SLIMSERVE_DOWNLOAD_CACHE_DIR`, up to
 reads no bytes from the store. Larger files, and misses the cache has no room for, SHALL stream
 through, and a HEAD SHALL fetch no body.
 
-#### Scenario: A small file is fetched once, then every full and ranged answer comes from the cache
+#### Scenario: A small file is fetched once, then a range of it comes from the cache
 
-- **WHEN** a client downloads a small file, and then asks for it whole, by ranges, and past its end
-- **THEN** the first answer misses with the right type and `Accept-Ranges: bytes`
-- **AND** every later answer is right and comes from the cache, with no GET to the store
+- **WHEN** a client downloads the 10-byte `digits.txt`, and then asks for `bytes=2-5` of it
+- **THEN** the first answer misses with the type `text/plain` and `Accept-Ranges: bytes`
+- **AND** the second answers `2345` from the cache, with no GET to the store
 
 #### Scenario: A miss the cache has no room for streams, with the normalized range pinned to the ETag
 
-- **WHEN** the cache is full and a client asks for `bytes=-3` and then the whole file
-- **THEN** both answers stream, right, with their length and range
+- **WHEN** the cache is full and a client asks for `bytes=-3` of the 10-byte `digits.txt`
+- **THEN** the answer streams `789`, with its length and `Content-Range: bytes 7-9/10`
 - **AND** the store gets a path-style GET for `bytes=7-9` with `If-Match` on the object's ETag
 
 #### Scenario: A HEAD that would stream answers with GET's status and headers but fetches no body
 
-- **WHEN** the cache is full and a client sends a HEAD, whole or ranged, for a file
+- **WHEN** the cache is full and a client sends a HEAD for `digits.txt`
 - **THEN** it gets the GET's status and headers with no body, and the store gets no GET
 
 #### Scenario: A HEAD on a cacheable file fetches and caches nothing on a miss, and answers a hit from the cache
@@ -129,9 +130,10 @@ through, and a HEAD SHALL fetch no body.
   store, and the later GET still misses
 - **AND** the second HEAD answers from the cache
 
-#### Scenario: A streamed answer with the wrong length, range or ETag is refused before any header
+#### Scenario: A streamed answer with the wrong length is refused before any header
 
-- **WHEN** a streamed answer from the store carries a length, a range or an ETag other than asked
+- **WHEN** the cache is full, a client asks for `bytes=2-5`, and the store's answer carries
+  `Content-Length: 5`
 - **THEN** the client gets 502, with no range, length or cache header
 
 #### Scenario: A streamed body cut short closes an HTTP/1 connection and resets an HTTP/2 stream
@@ -139,11 +141,6 @@ through, and a HEAD SHALL fetch no body.
 - **WHEN** the store's body ends before its length
 - **THEN** an HTTP/1 client sees the connection close, and an HTTP/2 client sees its stream reset,
   each after a 200 and part of the body
-
-#### Scenario: A streamed HEAD sends GET's status and length over HTTP/1 and HTTP/2 but fetches no body
-
-- **WHEN** the cache is full and a client sends a HEAD, whole or ranged, over HTTP/1 or HTTP/2
-- **THEN** it gets the GET's status and length on the wire with no body, and the store gets no GET
 
 #### Scenario: An empty download cache directory takes the default
 
@@ -195,6 +192,33 @@ through, and a HEAD SHALL fetch no body.
 - **WHEN** `SLIMSERVE_DOWNLOAD_CACHE_MB` is unset
 - **THEN** the cache holds up to 1024 MB
 
+### Requirement: Object changed in the bucket directly
+
+A download or thumbnail that finds its object changed in the bucket since the server last read it
+(the store answers 412) SHALL fail that request, with 502 for a download and 503 for a thumbnail.
+One that finds its object gone (404) SHALL answer 404. A thumbnail with a cached picture older than
+a day SHALL answer that old picture once more instead. The next request SHALL read the object again.
+
+#### Scenario: A download replaced directly in the bucket answers its new bytes on the next request
+
+- **WHEN** the server has read `digits.txt`, the object is overwritten in the bucket directly, and a
+  client downloads it twice
+- **THEN** the first download answers 502
+- **AND** the second answers 200 with the new bytes
+
+#### Scenario: A thumbnail cached more than a day ago answers its old picture once after the image is replaced directly
+
+- **WHEN** the server holds a thumbnail of `pic.png` cached 24 hours ago, the image is overwritten
+  in the bucket directly, and a client asks for its thumbnail twice
+- **THEN** the first request answers 200 with the old picture
+- **AND** the second answers the thumbnail of the new picture
+
+#### Scenario: An object deleted directly from the bucket answers 404
+
+- **WHEN** the server has read `digits.txt`, the object is deleted in the bucket directly, and a
+  client downloads it
+- **THEN** the download answers 404
+
 ### Requirement: Download cache directory
 
 The system SHALL make a `SLIMSERVE_DOWNLOAD_CACHE_DIR` it creates readable only by its own user,
@@ -232,9 +256,11 @@ miss, and an image too big to cache SHALL answer 503 with no fetch.
 ### Requirement: Listing cache
 
 The server SHALL keep each folder's listing and ignore rules and ask the store again only for
-what a write through SlimServe changed. An open page SHALL show a write from its first update
-after it, SHALL add no request to the store, idle or after a write, and SHALL keep its rows while
-the store fails.
+what a write through SlimServe changed, or for an object a download or thumbnail found changed or
+gone in the bucket, with its folder's listing and, for a gone object, the folders above it. Other
+nodes get that drop like a write's. An open page SHALL show a write from its first update
+after it, SHALL add no request to the store, idle or after a write, and SHALL keep its rows
+while the store fails.
 
 #### Scenario: A listing read before a change is not served after it
 

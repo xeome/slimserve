@@ -6,6 +6,9 @@ defmodule SlimServe.Storage.S3.Download do
   the ETag, and the response's status, ETag, Content-Range and length are checked before any header goes
   out, so a wrong answer is a 502.
 
+  The ETag is the one the server last read. When the store answers that the object changed or is gone,
+  the bucket was edited directly: this request fails, and the next one reads the object again.
+
   A body that ends early or
   runs long raises one Bandit stream error: Bandit closes an HTTP/1 connection and resets an HTTP/2
   stream, so the client sees a broken response, never a short one that looks complete.
@@ -15,6 +18,7 @@ defmodule SlimServe.Storage.S3.Download do
   alias Bandit.HTTP2.Errors
   alias SlimServe.DiskCache
   alias SlimServe.Storage.S3.Client
+  alias SlimServe.Storage.S3.Metadata
 
   @cache SlimServe.DownloadCache
   @max_cached 100 * 1024 * 1024
@@ -31,8 +35,8 @@ defmodule SlimServe.Storage.S3.Download do
       :stream ->
         stream(conn, status, object, offset, if(length == :all, do: object.size, else: length))
 
-      {:error, _reason} ->
-        bad_gateway(conn)
+      {:error, reason} ->
+        failed(conn, reason)
     end
   end
 
@@ -50,6 +54,9 @@ defmodule SlimServe.Storage.S3.Download do
         after
           DiskCache.release(@cache, path)
         end
+
+      {:error, :gone} ->
+        {:error, :gone}
 
       _stream_or_error ->
         {:error, :unavailable}
@@ -81,11 +88,26 @@ defmodule SlimServe.Storage.S3.Download do
          {:ok, path} <- DiskCache.publish(@cache, tmp, key) do
       {:ok, path, "miss"}
     else
-      other ->
+      _other ->
         DiskCache.release(@cache, tmp)
-        {:error, other}
+        {:error, reason(result, object)}
     end
   end
+
+  # The only place that drops the stat, as a write through SlimServe does, on every node.
+  defp reason({:ok, %{status: 412}}, object) do
+    :ok = Metadata.changed([segments(object)], [], [])
+    :stale
+  end
+
+  defp reason({:ok, %{status: 404}}, object) do
+    :ok = Metadata.changed([], [segments(object)], [])
+    :gone
+  end
+
+  defp reason(_result, _object), do: :error
+
+  defp segments(object), do: String.split(object.key, "/")
 
   defp stream(conn, status, object, offset, length) do
     # The server sends no body to a HEAD, so fetching one from S3 is pure egress.
@@ -98,19 +120,23 @@ defmodule SlimServe.Storage.S3.Download do
     last = offset + length - 1
     range = if status == 206, do: [{"range", "bytes=#{offset}-#{last}"}], else: []
 
-    with {:ok, resp} <- Client.request(:get, object.key, headers: [{"if-match", object.etag} | range], into: :self),
+    result = Client.request(:get, object.key, headers: [{"if-match", object.etag} | range], into: :self)
+
+    with {:ok, resp} <- result,
          true <- valid?(resp, status, object, "bytes #{offset}-#{last}/#{object.size}", length) || cancel(resp) do
       conn |> stream_headers(length) |> send_chunked(status) |> relay(resp, length)
     else
-      _ -> bad_gateway(conn)
+      _ -> failed(conn, reason(result, object))
     end
   end
 
   defp stream_headers(conn, length),
     do: conn |> put_resp_header("x-cache", "stream") |> put_resp_header("content-length", Integer.to_string(length))
 
+  # The controller answers the 404, on a conn without the download's headers.
+  defp failed(_conn, :gone), do: {:error, :gone}
   # The range the controller put on the headers is not this answer's.
-  defp bad_gateway(conn), do: conn |> delete_resp_header("content-range") |> send_resp(502, "Bad Gateway")
+  defp failed(conn, _reason), do: conn |> delete_resp_header("content-range") |> send_resp(502, "Bad Gateway")
 
   defp valid?(resp, status, object, content_range, length) do
     resp.status == status and Client.header(resp, "etag") == object.etag and

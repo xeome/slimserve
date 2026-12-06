@@ -3,6 +3,7 @@ defmodule SlimServeWeb.BrowseController do
 
   import Phoenix.LiveView.Controller, only: [live_render: 3]
 
+  alias SlimServe.RenderQueue
   alias SlimServe.Storage
   alias SlimServe.Storage.S3.Download
   alias SlimServe.ThumbCache
@@ -28,8 +29,10 @@ defmodule SlimServeWeb.BrowseController do
           {:error, _reason} -> BrowseHTML.send_not_found(conn)
         end
 
+      # An object deleted in the bucket directly: the 404 carries none of the headers download/4 set.
       {:file, object} ->
-        download(conn, object, List.last(segments), object.size)
+        with {:error, :gone} <- download(conn, object, List.last(segments), object.size),
+             do: BrowseHTML.send_not_found(conn)
 
       # The store could not be asked: not a missing path.
       {:error, _reason} ->
@@ -168,9 +171,10 @@ defmodule SlimServeWeb.BrowseController do
 
   defp cached(conn, key, generate, :miss), do: render(conn, key, generate, &ThumbCache.put/4, &failed(conn, &1))
 
-  # ponytail: no concurrency limit; add a bounded pool if many viewers hit a cold cache.
+  # One slot covers the whole of generate: for an S3 image, its download too, so at most one source
+  # per slot waits in the download cache.
   defp render(conn, key, generate, store, on_error) do
-    case generate.() do
+    case RenderQueue.run(generate) do
       {:ok, webp, dims} ->
         # A cast: the cache logs a failed write, and it only costs the next request a miss.
         store.(ThumbCache, key, webp, dims)

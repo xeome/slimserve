@@ -21,6 +21,8 @@ s3:
   region: us-east-1
   accessKeyId: ""
   secretAccessKey: ""
+  # Each eviction lists and stats the whole cache directory, so the cache suits up to tens of
+  # thousands of files. Past that, SlimServe would have to keep the sizes in memory, as nginx does.
   downloadCacheMB: 1024  # Per pod, in an emptyDir.
 
 cluster:
@@ -53,6 +55,8 @@ affinity: {}
 thumbnail:
   maxDimension: 250
   maxFileSizeMB: 10
+  # Each eviction lists and stats the whole cache directory, so the cache suits up to tens of
+  # thousands of files. Past that, SlimServe would have to keep the sizes in memory, as nginx does.
   cacheMB: 100
   cacheDir: /tmp/slimserve-thumbs
 

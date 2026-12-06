@@ -79,7 +79,7 @@ Everything is set through environment variables.
 | `SLIMSERVE_UPLOAD_TYPES` | any | Comma-separated extensions to accept, such as `jpg,png,pdf`. |
 | `SLIMSERVE_THUMB_MAX_DIM` | `250` | The longest side of a thumbnail, in pixels. |
 | `SLIMSERVE_THUMB_MAX_FILE_SIZE_MB` | `10` | Images larger than this get no thumbnail. |
-| `SLIMSERVE_THUMB_CACHE_MB`, `SLIMSERVE_CACHE_DIR` | `100`, the temp dir | The thumbnail cache on disk. |
+| `SLIMSERVE_THUMB_CACHE_MB`, `SLIMSERVE_CACHE_DIR` | `100`, the temp dir | The thumbnail cache on disk. Each eviction lists and stats the whole cache directory, so the cache suits up to tens of thousands of files. Past that, SlimServe would have to keep the sizes in memory, as nginx does. |
 | `SLIMSERVE_STORAGE` | `local` | `s3` serves a bucket instead of `SLIMSERVE_ROOT`. See below. |
 | `SLIMSERVE_TRUSTED_PROXIES` | unset | Comma-separated addresses and CIDRs of proxies whose `X-Forwarded-For` names the client. See below. |
 
@@ -131,7 +131,7 @@ Set `SLIMSERVE_STORAGE=s3` to serve a private bucket of any S3-compatible store,
 | `AWS_SESSION_TOKEN` | unset | For temporary credentials. |
 | `AWS_REGION` | `us-east-1` | The region requests are signed for. |
 | `AWS_ENDPOINT_URL_S3` | AWS | The store's URL. Requests are path-style, so it names the store, not the bucket. |
-| `SLIMSERVE_DOWNLOAD_CACHE_MB` | `1024` | The download cache's size. |
+| `SLIMSERVE_DOWNLOAD_CACHE_MB` | `1024` | The download cache's size. Each eviction lists and stats the whole cache directory, so the cache suits up to tens of thousands of files. Past that, SlimServe would have to keep the sizes in memory, as nginx does. |
 | `SLIMSERVE_DOWNLOAD_CACHE_DIR` | the temp dir | Where the download cache lives. |
 
 Files up to 100 MB are cached on disk once fetched, so a repeat download, ranged or not, reads
@@ -143,6 +143,10 @@ redirects to its regional host answers every request with a 502.
 
 SlimServe must be the bucket's only writer. A change made through SlimServe shows at once, on every
 node. A change made in the bucket directly can take up to 10 minutes to show.
+
+The store must honour `If-Match` on a GET. That is how SlimServe notices an object changed in the
+bucket directly: that download or thumbnail fails once, and the next request answers the new object. A thumbnail
+with a cached picture older than a day answers that old picture once more instead of failing.
 
 A key that is both an object and a prefix, such as `a` beside `a/b`, lists once, as a folder.
 The object at that key is neither listed nor served while any key is under that prefix; a GET of
