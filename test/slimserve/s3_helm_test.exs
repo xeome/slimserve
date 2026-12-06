@@ -456,12 +456,42 @@ defmodule SlimServe.S3HelmTest do
 
     # A values file reads a whole number as a float, which quote alone renders as 1e+06. The test
     # name has no comma, because helm splits the -f path on commas.
-    test "renders an auth.sessionDays of 1000000 from a values file as 1000000", %{tmp_dir: tmp_dir} do
-      values = Path.join(tmp_dir, "days.yaml")
-      File.write!(values, "auth:\n  sessionDays: 1000000\n")
+    test "renders each number value of 1000000 from a values file as 1000000", %{tmp_dir: tmp_dir} do
+      values = Path.join(tmp_dir, "numbers.yaml")
 
-      assert render!(tmp_dir, ["-f", values])[@deployment] =~
-               ~s(- name: SLIMSERVE_SESSION_DAYS\n              value: "1000000"\n)
+      File.write!(values, """
+      port: 1000000
+      s3:
+        downloadCacheMB: 1000000
+      thumbnail:
+        maxDimension: 1000000
+        maxFileSizeMB: 1000000
+        cacheMB: 1000000
+      upload:
+        maxMB: 1000000
+      auth:
+        sessionDays: 1000000
+      """)
+
+      deployment = render!(tmp_dir, @s3 ++ @keys ++ ["-f", values])[@deployment]
+
+      for name <- ~w(PORT SLIMSERVE_DOWNLOAD_CACHE_MB SLIMSERVE_THUMB_MAX_DIM SLIMSERVE_THUMB_MAX_FILE_SIZE_MB
+                     SLIMSERVE_THUMB_CACHE_MB SLIMSERVE_UPLOAD_MAX_MB SLIMSERVE_SESSION_DAYS) do
+        assert {name, deployment =~ ~s(- name: #{name}\n              value: "1000000"\n)} == {name, true}
+      end
+    end
+
+    # A chart 2 release can hold a string on these keys, but not on auth.sessionDays. The app
+    # refuses a non-number at boot, so the chart passes the string on instead of turning it into 0.
+    test "renders each number value set as the string abc as abc", %{tmp_dir: tmp_dir} do
+      keys = ~w(port s3.downloadCacheMB thumbnail.maxDimension thumbnail.maxFileSizeMB thumbnail.cacheMB upload.maxMB)
+
+      deployment = render!(tmp_dir, @s3 ++ @keys ++ ["--set-string", Enum.map_join(keys, ",", &"#{&1}=abc")])[@deployment]
+
+      for name <- ~w(PORT SLIMSERVE_DOWNLOAD_CACHE_MB SLIMSERVE_THUMB_MAX_DIM SLIMSERVE_THUMB_MAX_FILE_SIZE_MB
+                     SLIMSERVE_THUMB_CACHE_MB SLIMSERVE_UPLOAD_MAX_MB) do
+        assert {name, deployment =~ ~s(- name: #{name}\n              value: "abc"\n)} == {name, true}
+      end
     end
 
     test "refuses persistence.enabled=True as a string, and names the key", %{tmp_dir: tmp_dir} do

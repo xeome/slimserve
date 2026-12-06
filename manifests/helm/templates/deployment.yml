@@ -1,3 +1,7 @@
+{{- define "slimserve.num" -}}
+{{- /* A values file reads a whole number as a float, which quote renders as 1e+06. The app refuses a non-number at boot. */ -}}
+{{- if kindIs "float64" . -}}{{ int64 . }}{{- else -}}{{ . }}{{- end -}}
+{{- end -}}
 {{- $name := include "slimserve.main" . -}}
 {{- $namespace := include "slimserve.namespace" . -}}
 {{- $auth := .Values.auth -}}
@@ -156,7 +160,7 @@ spec:
             - name: SLIMSERVE_HTTPS
               value: "true"
             - name: PORT
-              value: {{ .Values.port | quote }}
+              value: {{ include "slimserve.num" .Values.port | quote }}
             {{- if $s3 }}
             - name: SLIMSERVE_STORAGE
               value: s3
@@ -169,7 +173,7 @@ spec:
             - name: AWS_REGION
               value: {{ .Values.s3.region | quote }}
             - name: SLIMSERVE_DOWNLOAD_CACHE_MB
-              value: {{ .Values.s3.downloadCacheMB | quote }}
+              value: {{ include "slimserve.num" .Values.s3.downloadCacheMB | quote }}
             - name: SLIMSERVE_DOWNLOAD_CACHE_DIR
               value: /cache
             {{- if not $existing }}
@@ -194,19 +198,19 @@ spec:
               value: {{ printf "%s.%s.svc.cluster.local" (include "slimserve.nodes" .) $namespace | quote }}
             {{- end }}
             - name: SLIMSERVE_THUMB_MAX_DIM
-              value: {{ .Values.thumbnail.maxDimension | quote }}
+              value: {{ include "slimserve.num" .Values.thumbnail.maxDimension | quote }}
             - name: SLIMSERVE_THUMB_MAX_FILE_SIZE_MB
-              value: {{ .Values.thumbnail.maxFileSizeMB | quote }}
+              value: {{ include "slimserve.num" .Values.thumbnail.maxFileSizeMB | quote }}
             - name: SLIMSERVE_THUMB_CACHE_MB
-              value: {{ .Values.thumbnail.cacheMB | quote }}
+              value: {{ include "slimserve.num" .Values.thumbnail.cacheMB | quote }}
             - name: SLIMSERVE_CACHE_DIR
               value: {{ .Values.thumbnail.cacheDir | quote }}
             - name: SLIMSERVE_UPLOAD_MAX_MB
-              value: {{ .Values.upload.maxMB | quote }}
+              value: {{ include "slimserve.num" .Values.upload.maxMB | quote }}
             - name: SLIMSERVE_UPLOAD_TYPES
               value: {{ .Values.upload.types | quote }}
             - name: SLIMSERVE_SESSION_DAYS
-              value: {{ .Values.auth.sessionDays | int | quote }}
+              value: {{ include "slimserve.num" .Values.auth.sessionDays | quote }}
             {{- with $auth.username }}
             - name: SLIMSERVE_USERNAME
               value: {{ . | quote }}
