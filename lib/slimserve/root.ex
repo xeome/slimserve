@@ -1,6 +1,6 @@
 defmodule SlimServe.Root do
   @moduledoc """
-  Every download and every listing entry goes through `resolve/2`, so a path it refuses
+  Every download and every listing entry goes through `resolve`, so a path it refuses
   is neither served nor listed. Its rules apply to both the requested names and the names
   they resolve to through symlinks, so a link with a visible name cannot serve a hidden path.
   """
@@ -12,10 +12,11 @@ defmodule SlimServe.Root do
   is not valid UTF-8, is ignored by a `.slimserveignore` file, does not exist, or is a file this process cannot
   read. The answer never says which.
   """
-  @spec resolve(Path.t(), [String.t()]) :: {:dir, Path.t()} | {:file, Path.t()} | :error
-  def resolve(root, []), do: {:dir, root}
+  @spec resolve(Path.t(), [String.t()], rules_at: Ignore.rules_at()) :: {:dir, Path.t()} | {:file, Path.t()} | :error
+  def resolve(root, segments, opts \\ [])
+  def resolve(root, [], _opts), do: {:dir, root}
 
-  def resolve(root, segments) do
+  def resolve(root, segments, opts) do
     # safe_relative/2 follows every symlink on the way and refuses one that is absolute or climbs out of root.
     with true <- Enum.all?(segments, &name?/1),
          {:ok, relative} <- Path.safe_relative(Path.join(segments), root),
@@ -23,7 +24,7 @@ defmodule SlimServe.Root do
          true <- Enum.all?(resolved, &name?/1),
          path = Path.join(root, relative),
          {:ok, %File.Stat{type: type, access: access}} <- File.stat(path),
-         false <- Enum.any?(Enum.uniq([segments, resolved]), &Ignore.ignored?(root, &1)) do
+         false <- Enum.any?(Enum.uniq([segments, resolved]), &Ignore.ignored?(root, &1, opts)) do
       case type do
         :directory -> {:dir, path}
         # An unreadable directory needs no rule: its ignore file cannot be read, so Ignore hides it.

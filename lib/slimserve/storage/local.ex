@@ -23,20 +23,20 @@ defmodule SlimServe.Storage.Local do
     end
   end
 
-  # Exactly the names Root.resolve/2 would serve: the listing has no filter of its own.
+  # Exactly the names Root.resolve would serve: the listing has no filter of its own.
   # File.ls/1 skips names that are not valid UTF-8 (spec: Directory listing).
   @impl true
-  def list(segments) do
+  def list(segments), do: Ignore.memo(root(), &list(segments, &1))
+
+  defp list(segments, rules_at) do
     thumb_max_file_bytes = Application.fetch_env!(:slimserve, :thumb_max_file_bytes)
     thumb_max_dim = Application.fetch_env!(:slimserve, :thumb_max_dim)
 
-    with {:dir, dir} <- resolve(segments),
+    with {:dir, dir} <- Root.resolve(root(), segments, rules_at: rules_at),
          {:ok, names} <- File.ls(dir) do
-      # ponytail: resolve/2 re-reads the ancestors' ignore files for every name.
-      # Load them once per listing if big folders get slow.
       entries =
         for name <- names,
-            {kind, abs} <- [resolve(segments ++ [name])],
+            {kind, abs} <- [Root.resolve(root(), segments ++ [name], rules_at: rules_at)],
             {:ok, stat} <- [File.stat(abs, time: :posix)] do
           %{
             name: name,

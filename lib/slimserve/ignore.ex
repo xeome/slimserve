@@ -20,10 +20,42 @@ defmodule SlimServe.Ignore do
   everything under it. `dir?: true` says the last name is a folder even though it does not exist
   yet, as for a folder about to be made.
   """
-  @spec ignored?(Path.t(), [String.t()], dir?: boolean()) :: boolean()
+  @spec ignored?(Path.t(), [String.t()], dir?: boolean(), rules_at: rules_at()) :: boolean()
   def ignored?(root, segments, opts \\ []) do
     dir? = Keyword.get(opts, :dir?, false) or File.dir?(Path.join([root | segments]))
-    ignored_by?(&rules(Path.join([root | &1])), segments, dir?)
+    ignored_by?(Keyword.get_lazy(opts, :rules_at, fn -> &rules(Path.join([root | &1])) end), segments, dir?)
+  end
+
+  @type rules_at :: ([String.t()] -> list() | :unreadable)
+
+  @doc """
+  Calls `fun` with a `rules_at` for `ignored?/3` that reads each folder's ignore file under `root`
+  once, so many checks in one folder share the reads. Use that `rules_at` only inside `fun` and only
+  for paths under the same `root`.
+  """
+  @spec memo(Path.t(), (rules_at() -> result)) :: result when result: term()
+  def memo(root, fun) do
+    key = {__MODULE__, make_ref()}
+
+    rules_at = fn segments ->
+      known = Process.get(key, %{})
+
+      case known do
+        %{^segments => rules} ->
+          rules
+
+        _ ->
+          rules = rules(Path.join([root | segments]))
+          Process.put(key, Map.put(known, segments, rules))
+          rules
+      end
+    end
+
+    try do
+      fun.(rules_at)
+    after
+      Process.delete(key)
+    end
   end
 
   @doc """
@@ -31,7 +63,7 @@ defmodule SlimServe.Ignore do
   (`parse/1`), `[]` when it has no ignore file, or `:unreadable`. S3 reads its ignore objects through
   this, so both backends share one walker.
   """
-  @spec ignored_by?(([String.t()] -> list() | :unreadable), [String.t()], boolean()) :: boolean()
+  @spec ignored_by?(rules_at(), [String.t()], boolean()) :: boolean()
   def ignored_by?(rules_at, segments, dir?), do: walk(rules_at, [], segments, [], dir?)
 
   defp walk(rules_at, here, [], _layers, dir?), do: dir? and rules_at.(here) == :unreadable
@@ -58,7 +90,8 @@ defmodule SlimServe.Ignore do
     end
   end
 
-  # ponytail: read and compiled on every call, no cache. Cache by mtime if requests get slow.
+  # ponytail: outside a listing's `memo/2`, read and compiled on every call, no cache. Cache by mtime
+  # if requests get slow.
   # The directory comes from Root.resolve, so it never leaves the root.
   # sobelow_skip ["Traversal.FileModule"]
   defp rules(dir) do
