@@ -61,6 +61,18 @@ for an image file larger than the configured input size, without decoding it.
 - **AND** after the image is overwritten with one of another size, the listing shows a new URL,
   which answers the new picture
 
+### Requirement: Render slots
+
+The system SHALL render at most as many cold thumbnails at once as it has render slots: the smaller
+of the CPU cores and half the Erlang VM's dirty I/O schedulers (`+SDio`, 10 by default), so at most
+5 by default. A cold thumbnail beyond that SHALL wait for a free slot.
+
+#### Scenario: Cold thumbnails wait for a free render slot
+
+- **WHEN** every render slot is busy and a client requests the thumbnail of `a.png`, which is not
+  cached
+- **THEN** it renders only after a slot frees, and then answers a WebP
+
 ### Requirement: Thumbnail caching in the browser
 
 The listing's thumbnail URL SHALL name a version that changes with the file's path, inode, times

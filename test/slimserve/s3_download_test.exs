@@ -2,7 +2,11 @@ defmodule SlimServe.S3DownloadTest do
   # Not async: the storage backend is application env and the download cache a named process.
   use SlimServeWeb.ConnCase, async: false
 
+  import Phoenix.LiveViewTest, only: [live: 2, has_element?: 2]
+  import SlimServeWeb.ListingHelpers, only: [await_page: 2]
+
   alias SlimServe.DiskCache
+  alias SlimServe.RenderQueue
   alias SlimServe.S3Fixture, as: S3
   alias SlimServe.ThumbCache
   alias Vix.Vips.Image
@@ -43,7 +47,23 @@ defmodule SlimServe.S3DownloadTest do
   defp object_get?(request),
     do: request.method == "GET" and String.ends_with?(URI.parse(request.path).path, "/digits.txt")
 
-  test "Scenario: A small file is fetched once, then every full and ranged answer comes from the cache", %{conn: conn} do
+  defp thumb_cache(tmp_dir) do
+    :ok = Supervisor.terminate_child(SlimServe.Supervisor, ThumbCache)
+    on_exit(fn -> {:ok, _pid} = Supervisor.restart_child(SlimServe.Supervisor, ThumbCache) end)
+    start_supervised!({ThumbCache, dir: tmp_dir, max_bytes: 1024 * 1024})
+  end
+
+  defp png(width) do
+    {:ok, png} = width |> Image.build_image!(8, [200, 80, 40]) |> Image.write_to_buffer(".png")
+    png
+  end
+
+  defp width(webp) do
+    {:ok, image} = Image.new_from_buffer(webp)
+    Image.width(image)
+  end
+
+  test "Scenario: A small file is fetched once, then a range of it comes from the cache", %{conn: conn} do
     full = ranged(conn, nil)
     assert {full.status, full.resp_body, header(full, "x-cache")} == {200, @digits, "miss"}
     assert header(full, "content-type") == "text/plain"
@@ -162,12 +182,8 @@ defmodule SlimServe.S3DownloadTest do
     bucket: bucket,
     tmp_dir: tmp_dir
   } do
-    :ok = Supervisor.terminate_child(SlimServe.Supervisor, ThumbCache)
-    on_exit(fn -> {:ok, _pid} = Supervisor.restart_child(SlimServe.Supervisor, ThumbCache) end)
-    start_supervised!({ThumbCache, dir: tmp_dir, max_bytes: 1024 * 1024})
-
-    {:ok, png} = 8 |> Image.build_image!(8, [200, 80, 40]) |> Image.write_to_buffer(".png")
-    S3.put(bucket, "pic.png", png)
+    thumb_cache(tmp_dir)
+    S3.put(bucket, "pic.png", png(8))
     path = "/#{bucket}/pic.png"
     port = start_bandit()
 
@@ -225,7 +241,7 @@ defmodule SlimServe.S3DownloadTest do
     refute_received {:proxied, %{method: "GET", path: ^path}}
   end
 
-  test "Scenario: A streamed answer with the wrong length, range or ETag is refused before any header", %{
+  test "Scenario: A streamed answer with the wrong length is refused before any header", %{
     conn: conn,
     rules: rules
   } do
@@ -262,9 +278,7 @@ defmodule SlimServe.S3DownloadTest do
   end
 
   # On the wire, where Bandit, not the ConnTest adapter, decides what a HEAD's headers say.
-  test "Scenario: A streamed HEAD sends GET's status and length over HTTP/1 and HTTP/2 but fetches no body", %{
-    bucket: bucket
-  } do
+  test "a streamed HEAD sends GET's status and length over HTTP/1 and HTTP/2 but fetches no body", %{bucket: bucket} do
     path = "/#{bucket}/digits.txt"
     fill_cache()
     port = start_bandit()
@@ -282,6 +296,131 @@ defmodule SlimServe.S3DownloadTest do
       refute_received {:proxied, %{method: "GET", path: ^path}}, label
       assert {wire_status(head), wire_header(head, "content-length"), body(head)} == {[status], [length], ""}, label
     end
+  end
+
+  # A GET caches the old bytes, so the next request would be a hit that never asks the store.
+  test "Scenario: A download replaced directly in the bucket answers its new bytes on the next request", %{
+    conn: conn,
+    bucket: bucket
+  } do
+    assert head(conn, "/digits.txt").status == 200
+    S3.put(bucket, "digits.txt", "replaced")
+
+    assert get(conn, "/digits.txt").status == 502
+    again = get(conn, "/digits.txt")
+    assert {again.status, again.resp_body} == {200, "replaced"}
+  end
+
+  @tag :tmp_dir
+  test "a thumbnail of an image replaced directly in the bucket answers 503, and then the new picture",
+       %{conn: conn, bucket: bucket, tmp_dir: tmp_dir} do
+    thumb_cache(tmp_dir)
+    S3.put(bucket, "pic.png", png(8))
+    assert head(conn, "/pic.png?thumb=1").status == 200
+    S3.put(bucket, "pic.png", png(16))
+
+    assert get(conn, "/pic.png?thumb=1").status == 503
+    assert conn |> get("/pic.png?thumb=1") |> response(200) |> width() == 16
+  end
+
+  @tag :tmp_dir
+  test "Scenario: A thumbnail cached more than a day ago answers its old picture once after the image is replaced directly",
+       %{
+         conn: conn,
+         bucket: bucket,
+         tmp_dir: tmp_dir
+       } do
+    thumb_cache(tmp_dir)
+    S3.put(bucket, "pic.png", png(8))
+    [etag] = bucket |> S3.raw(:head, "pic.png") |> Req.Response.get_header("etag")
+    assert head(conn, "/pic.png?thumb=1").status == 200
+
+    # The old picture's entry, as the cache lays it out.
+    {:ok, old} = 4 |> Image.build_image!(8, [200, 80, 40]) |> Image.write_to_buffer(".webp")
+    key = ThumbCache.key("pic.png", etag, Application.fetch_env!(:slimserve, :thumb_max_dim))
+    File.write!(Path.join(tmp_dir, key <> ".webp"), <<System.os_time(:second) - 86_400::64, 1::32, 1::32, old::binary>>)
+    S3.put(bucket, "pic.png", png(16))
+
+    assert conn |> get("/pic.png?thumb=1") |> response(200) == old
+    assert conn |> get("/pic.png?thumb=1") |> response(200) |> width() == 16
+  end
+
+  test "Scenario: An object deleted directly from the bucket answers 404", %{conn: conn, bucket: bucket} do
+    {:ok, view, _html} = live(conn, "/")
+    assert has_element?(view, ~s(#entries tr[data-name="digits.txt"]))
+    assert head(conn, "/digits.txt").status == 200
+    S3.delete(bucket, "digits.txt")
+
+    assert get(conn, "/digits.txt").status == 404
+    await_page(view, &(not has_element?(&1, ~s(#entries tr[data-name="digits.txt"]))))
+  end
+
+  test "a streamed download of an object deleted directly from the bucket answers 404 with no range headers", %{
+    conn: conn,
+    bucket: bucket
+  } do
+    assert head(conn, "/digits.txt").status == 200
+    S3.delete(bucket, "digits.txt")
+    fill_cache()
+
+    conn = ranged(conn, "bytes=2-5")
+    assert {conn.status, header(conn, "content-range"), header(conn, "accept-ranges")} == {404, nil, nil}
+  end
+
+  @tag :tmp_dir
+  test "a thumbnail of an image deleted directly from the bucket answers 404", %{
+    conn: conn,
+    bucket: bucket,
+    tmp_dir: tmp_dir
+  } do
+    thumb_cache(tmp_dir)
+    S3.put(bucket, "pic.png", png(8))
+    assert head(conn, "/pic.png?thumb=1").status == 200
+    S3.delete(bucket, "pic.png")
+
+    assert get(conn, "/pic.png?thumb=1").status == 404
+  end
+
+  @tag :tmp_dir
+  test "a cold thumbnail downloads its image only once it holds a render slot", %{
+    conn: conn,
+    bucket: bucket,
+    tmp_dir: tmp_dir
+  } do
+    thumb_cache(tmp_dir)
+    S3.put(bucket, "pic.png", png(8))
+    # Reads the stat and downloads nothing, so the GET below reaches its download well inside the refute.
+    assert head(conn, "/pic.png?thumb=1").status == 200
+
+    test = self()
+    slots = min(System.schedulers_online(), div(:erlang.system_info(:dirty_io_schedulers), 2))
+
+    # Supervised, so a failed test leaves no slot held for the next one.
+    holders =
+      for n <- 1..slots do
+        hold = fn ->
+          RenderQueue.run(fn ->
+            send(test, :held)
+            receive(do: (:free -> :ok))
+          end)
+        end
+
+        start_supervised!({Task, hold}, id: {:holder, n})
+      end
+
+    for _holder <- holders, do: assert_receive(:held)
+
+    # S3Fixture.serve/1 puts the download cache here.
+    downloads = fn -> Path.wildcard(Path.join([System.tmp_dir!(), bucket, "**"]), match_dot: true) end
+    before = downloads.()
+
+    start_supervised!({Task, fn -> send(test, {:answer, get(conn, "/pic.png?thumb=1")}) end}, id: :request)
+    refute_receive {:answer, _answer}
+    assert downloads.() == before
+    send(hd(holders), :free)
+
+    assert_receive {:answer, answer}
+    assert <<"RIFF", _::32, "WEBP", _::binary>> = response(answer, 200)
   end
 
   defp start_bandit do

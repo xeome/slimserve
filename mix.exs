@@ -54,6 +54,7 @@ defmodule SlimServe.MixProject do
       {:vix, "~> 0.44.0"},
       {:file_system, "~> 1.1"},
       {:req_s3, "~> 0.2.5"},
+      {:nimble_pool, "~> 1.2"},
       {:styler, "~> 1.12", only: [:dev, :test], runtime: false},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},

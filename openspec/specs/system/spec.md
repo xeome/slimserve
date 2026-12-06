@@ -37,7 +37,8 @@ spread across nodes.
 On local storage an open listing SHALL follow the disk within a second. On S3, a change made
 through SlimServe SHALL show on every node at once. A change made in the bucket directly SHALL
 show on any page loaded after the cached listing expires, at most 10 minutes after it was filled.
-A page already open shows it only when a write through SlimServe wakes it or the page reloads.
+A page already open shows it only when the page reloads, or when a write through SlimServe, or a
+download or thumbnail that finds the object changed or gone, wakes it.
 
 #### Scenario: A write on one node shows at once on another node's open page and next request
 
