@@ -139,7 +139,7 @@ defmodule SlimServe.S3DownloadTest do
 
   defp resp_headers(conn), do: conn.resp_headers |> List.keydelete("x-request-id", 0) |> Enum.sort()
 
-  test "Scenario: A HEAD on a cacheable file fetches and caches nothing on a miss, and answers a hit from the cache", %{
+  test "Scenario: A HEAD on an uncached small file fetches and caches nothing", %{
     conn: conn,
     bucket: bucket
   } do
@@ -259,7 +259,7 @@ defmodule SlimServe.S3DownloadTest do
   end
 
   @tag capture_log: true
-  test "Scenario: A streamed body cut short closes an HTTP/1 connection and resets an HTTP/2 stream", %{rules: rules} do
+  test "Scenario: A streamed body cut short closes an HTTP/1 connection", %{rules: rules} do
     fill_cache()
     on_get(rules, {:truncate, 4})
     port = start_bandit()

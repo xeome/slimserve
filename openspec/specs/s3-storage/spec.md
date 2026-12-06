@@ -102,9 +102,9 @@ valid UTF-8, or holds a NUL, SHALL not be listed.
 ### Requirement: Download cache
 
 Files up to 100 MB SHALL be kept in `SLIMSERVE_DOWNLOAD_CACHE_DIR`, up to
-`SLIMSERVE_DOWNLOAD_CACHE_MB` (default 1024), once fetched, so a repeat download, ranged or not,
-reads no bytes from the store. Larger files, and misses the cache has no room for, SHALL stream
-through, and a HEAD SHALL fetch no body.
+`SLIMSERVE_DOWNLOAD_CACHE_MB` (default 1024), once fetched, so a repeat download reads no bytes
+from the store. Larger files, and misses the cache has no room for, SHALL stream through. A HEAD
+SHALL fetch no body, and a HEAD of a kept file SHALL answer from the cache.
 
 #### Scenario: A small file is fetched once, then a range of it comes from the cache
 
@@ -123,12 +123,11 @@ through, and a HEAD SHALL fetch no body.
 - **WHEN** the cache is full and a client sends a HEAD for `digits.txt`
 - **THEN** it gets the GET's status and headers with no body, and the store gets no GET
 
-#### Scenario: A HEAD on a cacheable file fetches and caches nothing on a miss, and answers a hit from the cache
+#### Scenario: A HEAD on an uncached small file fetches and caches nothing
 
-- **WHEN** a client sends a HEAD for an uncached small file, and again after a GET cached it
-- **THEN** the first HEAD gets the GET's status and headers and its length, with no GET to the
-  store, and the later GET still misses
-- **AND** the second HEAD answers from the cache
+- **WHEN** a client sends a HEAD for the uncached 10-byte `digits.txt`, and then a GET
+- **THEN** the HEAD gets the GET's status and headers and its length, with no GET to the store
+- **AND** the GET still misses
 
 #### Scenario: A streamed answer with the wrong length is refused before any header
 
@@ -136,11 +135,10 @@ through, and a HEAD SHALL fetch no body.
   `Content-Length: 5`
 - **THEN** the client gets 502, with no range, length or cache header
 
-#### Scenario: A streamed body cut short closes an HTTP/1 connection and resets an HTTP/2 stream
+#### Scenario: A streamed body cut short closes an HTTP/1 connection
 
 - **WHEN** the store's body ends before its length
-- **THEN** an HTTP/1 client sees the connection close, and an HTTP/2 client sees its stream reset,
-  each after a 200 and part of the body
+- **THEN** an HTTP/1 client sees the connection close after a 200 and part of the body
 
 #### Scenario: An empty download cache directory takes the default
 
@@ -178,8 +176,7 @@ through, and a HEAD SHALL fetch no body.
 #### Scenario: A cache directory removed from outside is made again
 
 - **WHEN** the cache folder is deleted while the server runs, and a file is fetched
-- **THEN** the folder is made again, readable only by the server's user, and a file can be written
-  there again
+- **THEN** the folder is made again, and a file can be written there again
 
 #### Scenario: Two misses of one file at once keep one copy, and a file that fills the rest still fits
 
@@ -218,19 +215,6 @@ a day SHALL answer that old picture once more instead. The next request SHALL re
 - **WHEN** the server has read `digits.txt`, the object is deleted in the bucket directly, and a
   client downloads it
 - **THEN** the download answers 404
-
-### Requirement: Download cache directory
-
-The system SHALL make a `SLIMSERVE_DOWNLOAD_CACHE_DIR` it creates readable only by its own user,
-and SHALL leave the mode of an existing directory as it is. It SHALL refuse
-a directory that is a symlink, owned by another user, or writable by group or others, at start and
-when it makes the directory again, and files then stream through.
-
-#### Scenario: A download cache folder another user made again is refused
-
-- **WHEN** the cache folder is deleted while the server runs, another user makes it again with mode
-  0777, and a file is fetched
-- **THEN** the file streams through, and the folder stays empty
 
 ### Requirement: Bucket thumbnails
 

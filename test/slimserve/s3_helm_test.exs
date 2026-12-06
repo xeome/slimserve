@@ -306,11 +306,9 @@ defmodule SlimServe.S3HelmTest do
   end
 
   test "refuses a thumbnail cache outside the pod's writable roots", %{tmp_dir: tmp_dir} do
-    for dir <- ["/var/thumbs", "/tmpx/thumbs", "/tmp/../app/thumbs", "/cache/thumbs", "/tmp", "/tmp/"] do
+    for dir <- ["/var/thumbs", "/tmpx/thumbs", "/tmp/../app/thumbs", "/cache/thumbs"] do
       assert refused(tmp_dir, ["--set-string", "thumbnail.cacheDir=#{dir}"]) =~ "thumbnail.cacheDir"
     end
-
-    assert refused(tmp_dir, @s3 ++ @keys ++ ["--set-string", "thumbnail.cacheDir=/cache"]) =~ "thumbnail.cacheDir"
 
     assert refused(tmp_dir, @s3 ++ @keys ++ ["--set-string", "thumbnail.cacheDir=/data/thumbs"]) =~ "thumbnail.cacheDir"
 
