@@ -7,9 +7,6 @@ defmodule SlimServe.DiskCache do
 
   A held file is never evicted, and held room counts against the cap, until `release/2` or until the
   holder exits. So a file being sent is not deleted under the send.
-
-  The directory must be this user's own: one that is a symlink, another user's, or writable by group or
-  others is refused at start and whenever it is made again, and the cache then runs without it.
   """
   use GenServer
 
@@ -58,20 +55,12 @@ defmodule SlimServe.DiskCache do
   # The paths are the configured cache directory and the key-shaped .tmp names listed in it.
   # sobelow_skip ["Traversal.FileModule"]
   def init(opts) do
-    # A trailing / makes lstat follow a symlink. Empty, as an empty SLIMSERVE_CACHE_DIR
-    # gives, is no directory, where Path.expand would make it the working directory.
-    dir =
-      case Keyword.fetch!(opts, :dir) do
-        "" -> nil
-        dir -> Path.expand(dir)
-      end
-
+    dir = Keyword.fetch!(opts, :dir)
     ext = Keyword.fetch!(opts, :ext)
-    name = Keyword.fetch!(opts, :name)
-    state = %{dir: nil, name: name, ext: ext, max_bytes: Keyword.fetch!(opts, :max_bytes), bytes: 0, holds: []}
+    state = %{dir: nil, ext: ext, max_bytes: Keyword.fetch!(opts, :max_bytes), bytes: 0, holds: []}
 
     state =
-      with :ok <- safe_dir(dir),
+      with :ok <- File.mkdir_p(dir),
            {:ok, names} <- File.ls(dir) do
         # A .tmp file is a write that a crash cut short.
         for name <- names, name =~ ~r/^[0-9a-f]{64}\.tmp$/, do: File.rm(Path.join(dir, name))
@@ -83,22 +72,15 @@ defmodule SlimServe.DiskCache do
       end
 
     # Where read/2 finds the directory without asking this process. nil: no cache.
-    :persistent_term.put({__MODULE__, name}, state.dir && {state.dir, ext})
+    :persistent_term.put({__MODULE__, Keyword.fetch!(opts, :name)}, state.dir && {state.dir, ext})
     {:ok, state}
   end
 
   @impl true
   def handle_cast({op, _key, _bytes}, %{dir: nil} = state) when op in [:put, :replace], do: {:noreply, state}
 
-  # The check comes first, so a put of a name planted in a remade directory trips it too.
   def handle_cast({:put, key, bytes}, state) do
-    with :ok <- safe_dir(state.dir),
-         false <- File.exists?(path(state.dir, key, state.ext)) do
-      {:noreply, write(state, key, bytes)}
-    else
-      true -> {:noreply, state}
-      {:error, reason} -> {:noreply, refuse(state, reason)}
-    end
+    if File.exists?(path(state.dir, key, state.ext)), do: {:noreply, state}, else: {:noreply, write(state, key, bytes)}
   end
 
   def handle_cast({:replace, key, bytes}, state), do: {:noreply, write(state, key, bytes)}
@@ -106,7 +88,6 @@ defmodule SlimServe.DiskCache do
   @impl true
   def handle_call({:claim, _key, _pid}, _from, %{dir: nil} = state), do: {:reply, :miss, state}
   def handle_call({:reserve, _bytes, _pid}, _from, %{dir: nil} = state), do: {:reply, :full, state}
-  def handle_call({:publish, _tmp, _key, _pid}, _from, %{dir: nil} = state), do: {:reply, :error, state}
 
   def handle_call({:claim, key, pid}, _from, state) do
     path = path(state.dir, key, state.ext)
@@ -121,19 +102,14 @@ defmodule SlimServe.DiskCache do
 
   # sobelow_skip ["Traversal.FileModule"]
   def handle_call({:reserve, bytes, pid}, _from, state) do
-    case safe_dir(state.dir) do
-      :ok ->
-        state = if bytes <= state.max_bytes, do: evict(state, bytes, []), else: state
+    made? = File.mkdir_p(state.dir) == :ok
+    state = if bytes <= state.max_bytes, do: evict(state, bytes, []), else: state
 
-        if state.bytes + reserved(state) + bytes <= state.max_bytes do
-          tmp = Path.join(state.dir, Base.encode16(:crypto.strong_rand_bytes(32), case: :lower) <> ".tmp")
-          {:reply, {:ok, tmp}, hold(state, pid, tmp, bytes)}
-        else
-          {:reply, :full, state}
-        end
-
-      {:error, reason} ->
-        {:reply, :full, refuse(state, reason)}
+    if made? and state.bytes + reserved(state) + bytes <= state.max_bytes do
+      tmp = Path.join(state.dir, Base.encode16(:crypto.strong_rand_bytes(32), case: :lower) <> ".tmp")
+      {:reply, {:ok, tmp}, hold(state, pid, tmp, bytes)}
+    else
+      {:reply, :full, state}
     end
   end
 
@@ -187,74 +163,24 @@ defmodule SlimServe.DiskCache do
     unhold(state, held)
   end
 
-  defp write(state, key, bytes) do
-    case safe_dir(state.dir) do
-      :ok -> write_tmp(state, key, bytes)
-      {:error, reason} -> refuse(state, reason)
-    end
-  end
-
   # The paths are the configured cache directory plus a key, and keys are SHA-256 hex digests.
   # sobelow_skip ["Traversal.FileModule"]
-  defp write_tmp(%{dir: dir} = state, key, bytes) do
+  defp write(%{dir: dir} = state, key, bytes) do
     path = path(dir, key, state.ext)
     tmp = Path.join(dir, key <> ".tmp")
     replaced = size(path)
 
-    # The rename is atomic, so a reader sees the whole file or none. :exclusive: a name already
-    # there, a symlink too, is not this process's write, so it stays and that key misses until a
-    # restart removes it. A write that failed past its open is ours, and would block the key.
-    with :ok <- File.write(tmp, bytes, [:exclusive]),
+    # The rename is atomic, so a reader sees the whole file or none. mkdir_p: a /tmp cleaner may
+    # have removed an idle cache directory.
+    with :ok <- File.mkdir_p(dir),
+         :ok <- File.write(tmp, bytes),
          :ok <- File.rename(tmp, path) do
       evict(%{state | bytes: state.bytes + byte_size(bytes) - replaced}, 0, [path])
     else
       {:error, reason} ->
-        if reason != :eexist, do: File.rm(tmp)
         Logger.warning("#{state.ext} cache write failed: #{path}: #{inspect(reason)}")
         state
     end
-  end
-
-  defp safe_dir(nil), do: {:error, :enoent}
-
-  # A /tmp cleaner may have removed an idle cache directory, and anyone can make one there. mkdir
-  # never follows a symlink at the last part, so only a directory made here gets the chmod. The
-  # owner of /proc/self is this process's user.
-  # sobelow_skip ["Traversal.FileModule"]
-  defp safe_dir(dir) do
-    with :ok <- File.mkdir_p(Path.dirname(dir)),
-         :ok <- make(dir),
-         {:ok, %File.Stat{type: :directory, uid: uid, mode: mode}} <- File.lstat(dir),
-         {:ok, %File.Stat{uid: ^uid}} <- File.stat("/proc/self"),
-         0 <- Bitwise.band(mode, 0o022) do
-      :ok
-    else
-      {:error, _reason} = error -> error
-      _unsafe -> {:error, :unsafe}
-    end
-  end
-
-  # sobelow_skip ["Traversal.FileModule"]
-  defp make(dir) do
-    case File.mkdir(dir) do
-      # Under a loose umask the new directory was open to others until the chmod, so a name already
-      # in it was planted. A listing with names falls through to safe_dir/1's :unsafe.
-      :ok -> with :ok <- File.chmod(dir, 0o700), {:ok, []} <- File.ls(dir), do: :ok
-      {:error, :eexist} -> :ok
-      error -> error
-    end
-  end
-
-  # A directory that could not be made is tried again next time; an unsafe one is not.
-  defp refuse(state, :unsafe) do
-    Logger.warning("running without a #{state.ext} cache: #{state.dir}: :unsafe")
-    :persistent_term.put({__MODULE__, state.name}, nil)
-    %{state | dir: nil}
-  end
-
-  defp refuse(state, reason) do
-    Logger.warning("#{state.ext} cache directory: #{state.dir}: #{inspect(reason)}")
-    state
   end
 
   # sobelow_skip ["Traversal.FileModule"]

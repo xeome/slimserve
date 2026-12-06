@@ -37,14 +37,10 @@
   {{- $_ := set $anti "preferredDuringSchedulingIgnoredDuringExecution" (append (get $anti "preferredDuringSchedulingIgnoredDuringExecution" | default list) $zone) -}}
   {{- $_ := set $affinity "podAntiAffinity" $anti -}}
 {{- end -}}
-{{- $writable := ternary (list "/tmp" "/cache") (list "/tmp") $s3 -}}
-{{- $cacheDir := clean (toString .Values.thumbnail.cacheDir) -}}
-{{- $under := false -}}
-{{- range $writable -}}
-  {{- if hasPrefix (printf "%s/" .) $cacheDir }}{{ $under = true }}{{ end -}}
-{{- end -}}
-{{- if not $under -}}
-  {{- fail (printf "thumbnail.cacheDir must be a subdirectory of %s, the pod's writable roots, not the root itself; the root filesystem is read-only, and the app refuses a cache directory others can write to" (join " or " $writable)) -}}
+{{- $writable := ternary (list "/tmp/" "/cache/") (list "/tmp/") $s3 -}}
+{{- $cacheDir := printf "%s/" (clean (toString .Values.thumbnail.cacheDir)) -}}
+{{- if not (or (hasPrefix "/tmp/" $cacheDir) (and $s3 (hasPrefix "/cache/" $cacheDir))) -}}
+  {{- fail (printf "thumbnail.cacheDir must be under %s, the pod's writable roots; the root filesystem is read-only" (join " or " $writable)) -}}
 {{- end -}}
 {{- $viewerLogin := false -}}
 {{- $legacy := .Values.main | default dict -}}
@@ -178,7 +174,6 @@ spec:
               value: {{ .Values.s3.region | quote }}
             - name: SLIMSERVE_DOWNLOAD_CACHE_MB
               value: {{ include "slimserve.num" .Values.s3.downloadCacheMB | quote }}
-            # Not /cache itself, which the app refuses: fsGroup makes it group-writable.
             - name: SLIMSERVE_DOWNLOAD_CACHE_DIR
               value: /cache/downloads
             {{- if not $existing }}
