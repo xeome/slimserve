@@ -973,10 +973,12 @@ defmodule SlimServeWeb.ListingLive do
                 .catch(() => {})
 
             // Through js() so the open's own patch keeps it.
+            let opening = 0
             const open = path => {
+              opening++
               this.js().addClass(this.el, "opening")
               return this.pushEvent("open", {path}).then(r => r?.ok === true, () => false)
-                .finally(() => this.js().removeClass(this.el, "opening"))
+                .finally(() => { if (--opening === 0) this.js().removeClass(this.el, "opening") })
             }
             this.onClick = e => {
               const a = e.target.closest?.("a[data-open]")
@@ -984,10 +986,14 @@ defmodule SlimServeWeb.ListingLive do
               e.preventDefault()
               // Before LiveView's window listener, so the row's own select never fires.
               e.stopPropagation()
+              // A double-click's second click is ignored even after the first open replied: it would open whatever folder is now under the pointer.
+              if (e.detail > 1) return
               // Read now: the open's patch can reuse this <a> for another folder and change its href.
               const href = a.href
-              if (href === location.href) return
-              open(new URL(href).pathname).then(ok => ok ? history.pushState({slimserve: true}, "", href) : location.assign(href))
+              const path = new URL(href).pathname
+              // A breadcrumb's href escapes ( ) ! ' * where a typed URL may not.
+              if (decode(path) === decode(this.el.dataset.path)) return
+              open(path).then(ok => ok ? history.pushState({slimserve: true}, "", href) : location.assign(href))
             }
             document.addEventListener("click", this.onClick)
             onPop = () => open(location.pathname).then(ok => ok || location.reload())
