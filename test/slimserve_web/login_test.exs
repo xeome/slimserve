@@ -392,11 +392,18 @@ defmodule SlimServeWeb.LoginTest do
 
       page = logged |> html() |> get("/.app/dashboard/home")
       assert html_response(page, 200)
-      assert [csp] = get_resp_header(page, "content-security-policy")
-      assert csp =~ "form-action 'self'"
 
       Application.put_env(:slimserve, :write_password, "changed")
       assert {:error, {:redirect, %{to: "/.app/login" <> _}}} = live(page)
+    end
+
+    test "Scenario: The dashboard carries the app's content security policy", %{conn: conn} do
+      Application.put_env(:slimserve, :write_password, "wpass")
+      logged = conn |> post("/.app/login", %{"password" => "wpass"}) |> recycle()
+
+      page = logged |> html() |> get("/.app/dashboard")
+      assert [csp] = get_resp_header(page, "content-security-policy")
+      assert csp =~ "form-action 'self'"
     end
   end
 
