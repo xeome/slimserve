@@ -372,6 +372,30 @@ defmodule SlimServeWeb.ListingWriteTest do
       refute File.exists?(Path.join(root, "sub"))
     end
 
+    test "Scenario: A folder holding only a name that is not valid UTF-8 is deleted after the confirm bar that counts it",
+         %{writer: writer, root: root} do
+      assert :file.native_name_encoding() == :utf8
+      File.write!(Path.join(root, "sub/bad-" <> <<0xFF>> <> ".txt"), "b")
+      {:ok, view, _html} = live(writer, "/")
+
+      remove(view, "sub")
+      assert has_element?(view, "#confirm-delete[data-count='1']")
+      assert File.dir?(Path.join(root, "sub"))
+
+      view |> element("#confirm-delete-yes") |> render_click()
+      refute File.exists?(Path.join(root, "sub"))
+    end
+
+    test "a folder's confirm bar counts a name that is not valid UTF-8 beside a valid one", %{writer: writer, root: root} do
+      assert :file.native_name_encoding() == :utf8
+      File.write!(Path.join(root, "sub/x.txt"), "x")
+      File.write!(Path.join(root, "sub/bad-" <> <<0xFF>> <> ".txt"), "b")
+      {:ok, view, _html} = live(writer, "/")
+
+      remove(view, "sub")
+      assert has_element?(view, "#confirm-delete[data-count='2']")
+    end
+
     test "Scenario: A folder that gained a file after the confirm bar opened stays, and the bar counts again", %{
       writer: writer,
       root: root

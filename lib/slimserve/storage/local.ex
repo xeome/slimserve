@@ -94,7 +94,7 @@ defmodule SlimServe.Storage.Local do
   def delete(segments, name) do
     case source(segments, name) do
       {:ok, abs, _followed_kind, :directory} ->
-        case {File.ls(abs), confirm(name, abs)} do
+        case {:file.list_dir_all(abs), confirm(name, abs)} do
           {{:ok, []}, _confirm} -> result(File.rmdir(abs))
           {{:ok, _names}, %{} = confirm} -> {:confirm, confirm}
           _error -> :error
@@ -159,9 +159,9 @@ defmodule SlimServe.Storage.Local do
 
   defp below(path), do: if(directory?(path), do: visible_names(path), else: [])
 
-  # Files in subfolders count too, because the delete takes them all.
+  # Because the delete takes them all, names that are not UTF-8 included.
   defp count_files(dir) do
-    for name <- ls(dir), path = Path.join(dir, name), reduce: 0 do
+    for name <- raw_ls(dir), path = Path.join(dir, name), reduce: 0 do
       n -> if directory?(path), do: n + count_files(path), else: n + 1
     end
   end
@@ -170,6 +170,14 @@ defmodule SlimServe.Storage.Local do
 
   defp ls(dir) do
     case File.ls(dir) do
+      {:ok, names} -> names
+      {:error, _reason} -> []
+    end
+  end
+
+  # Unlike File.ls/1, keeps names that are not valid UTF-8.
+  defp raw_ls(dir) do
+    case :file.list_dir_all(dir) do
       {:ok, names} -> names
       {:error, _reason} -> []
     end
