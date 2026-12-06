@@ -27,6 +27,10 @@ defmodule SlimServe.Cluster do
       :ok = :erpc.call(node, Application, :put_all_env, [[{app, Application.get_all_env(app)}]])
     end
 
+    # Two caches on one dir each evict files the other counts. A sibling dir, as the test node's cache
+    # would count a subdir; test_helper.exs removes it.
+    thumbs = Application.fetch_env!(:slimserve, :thumb_cache_dir) <> "-peer-#{name}"
+    env = Keyword.put_new(env, :thumb_cache_dir, thumbs)
     :ok = :erpc.call(node, Application, :put_all_env, [[slimserve: env]])
     {:ok, _apps} = :erpc.call(node, Application, :ensure_all_started, [:slimserve])
     {:ok, _apps} = :erpc.call(node, Application, :ensure_all_started, [:ex_unit])
