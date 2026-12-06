@@ -108,6 +108,7 @@ defmodule SlimServe.S3HelmTest do
 
     refute s3[@deployment] =~ "/data"
     assert s3[@deployment] =~ "mountPath: /cache"
+    assert s3[@deployment] =~ "name: SLIMSERVE_DOWNLOAD_CACHE_DIR\n              value: /cache/downloads\n"
   end
 
   test "S3 with persistence.enabled=true renders the data claim exactly as local mode does", %{tmp_dir: tmp_dir} do
@@ -305,9 +306,11 @@ defmodule SlimServe.S3HelmTest do
   end
 
   test "refuses a thumbnail cache outside the pod's writable roots", %{tmp_dir: tmp_dir} do
-    for dir <- ["/var/thumbs", "/tmpx/thumbs", "/tmp/../app/thumbs", "/cache/thumbs"] do
+    for dir <- ["/var/thumbs", "/tmpx/thumbs", "/tmp/../app/thumbs", "/cache/thumbs", "/tmp", "/tmp/"] do
       assert refused(tmp_dir, ["--set-string", "thumbnail.cacheDir=#{dir}"]) =~ "thumbnail.cacheDir"
     end
+
+    assert refused(tmp_dir, @s3 ++ @keys ++ ["--set-string", "thumbnail.cacheDir=/cache"]) =~ "thumbnail.cacheDir"
 
     assert refused(tmp_dir, @s3 ++ @keys ++ ["--set-string", "thumbnail.cacheDir=/data/thumbs"]) =~ "thumbnail.cacheDir"
 

@@ -176,7 +176,8 @@ through, and a HEAD SHALL fetch no body.
 #### Scenario: A cache directory removed from outside is made again
 
 - **WHEN** the cache folder is deleted while the server runs, and a file is fetched
-- **THEN** the folder is made again, and a file can be written there again
+- **THEN** the folder is made again, readable only by the server's user, and a file can be written
+  there again
 
 #### Scenario: Two misses of one file at once keep one copy, and a file that fills the rest still fits
 
@@ -188,6 +189,19 @@ through, and a HEAD SHALL fetch no body.
 
 - **WHEN** `SLIMSERVE_DOWNLOAD_CACHE_MB` is unset
 - **THEN** the cache holds up to 1024 MB
+
+### Requirement: Download cache directory
+
+The system SHALL make a `SLIMSERVE_DOWNLOAD_CACHE_DIR` it creates readable only by its own user,
+and SHALL leave the mode of an existing directory as it is. It SHALL refuse
+a directory that is a symlink, owned by another user, or writable by group or others, at start and
+when it makes the directory again, and files then stream through.
+
+#### Scenario: A download cache folder another user made again is refused
+
+- **WHEN** the cache folder is deleted while the server runs, another user makes it again with mode
+  0777, and a file is fetched
+- **THEN** the file streams through, and the folder stays empty
 
 ### Requirement: Bucket thumbnails
 

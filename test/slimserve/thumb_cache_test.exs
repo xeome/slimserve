@@ -80,6 +80,19 @@ defmodule SlimServe.ThumbCacheTest do
   end
 
   @tag capture_log: true
+  test "Scenario: A cache directory another user could write to is refused", %{tmp_dir: dir, test: name} do
+    sub = Path.join(dir, "cache")
+    File.mkdir!(sub)
+    File.chmod!(sub, 0o777)
+    cache = start(name, sub, 1000)
+
+    put(cache, key("a"), bytes("a"))
+
+    assert ThumbCache.lookup(cache, key("a")) == :miss
+    assert File.ls!(sub) == []
+  end
+
+  @tag capture_log: true
   test "Scenario: A cache directory that cannot be made leaves the server without a cache", %{tmp_dir: dir, test: name} do
     # A file where the directory's parent should be, so it fails for root too.
     File.write!(Path.join(dir, "file"), "")

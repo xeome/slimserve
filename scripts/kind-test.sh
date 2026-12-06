@@ -163,6 +163,23 @@ rpc_all 1 'IO.puts(length(Node.list()))' "${all[@]}"
 begin "S3 reachable"
 rpc_all true 'IO.puts(match?({:ok, _}, SlimServe.Storage.list([])))' "$s3_pod"
 
+begin "A Helm S3 deploy caches downloads: a second GET answers x-cache: hit"
+# The CI values set no write password, so the app's own upload is off.
+# 127.0.0.1, because the HTTPS redirect skips only that host.
+# || keeps set -e from stopping the script before the object is deleted.
+rc=0
+out=$(kubectl exec -n "$ns" "$s3_pod" -- /app/bin/slimserve rpc '
+  alias SlimServe.Storage.S3.Client
+  {:ok, %{status: 200}} = Client.request(:put, "cache-check.txt", body: "cached")
+  url = "http://127.0.0.1:#{System.get_env("PORT")}/cache-check.txt"
+  get = fn -> Req.get!(url, retry: false, redirect: false) end
+  %{status: 200, body: "cached"} = get.()
+  %{status: 200, body: "cached"} = second = get.()
+  IO.puts(Req.Response.get_header(second, "x-cache"))' 2>&1) || rc=$?
+kubectl exec -n "$ns" "$s3_pod" -- /app/bin/slimserve rpc '
+  {:ok, _} = SlimServe.Storage.S3.Client.request(:delete, "cache-check.txt")' >/dev/null
+[ "$rc" = 0 ] && [ "$(tail -n 1 <<<"$out")" = hit ] || { echo "the check exited $rc:"; echo "$out"; exit 1; }
+
 begin "In the release, a non-ASCII name lists and downloads, and a non-UTF-8 name is left out with no log line"
 pod=${local_pods[0]}
 # The code stays ASCII: 0xFF is a byte no UTF-8 name holds.
@@ -204,4 +221,4 @@ kubectl exec -n "$ns" "$pod" -- /app/bin/slimserve rpc '
   File.rm_rf!("/data/non-utf8")' >/dev/null
 
 step=done
-echo "PASS: both shapes installed, probed, clustered, S3 answered, and non-UTF-8 names stayed quiet"
+echo "PASS: both shapes installed, probed, clustered, S3 answered and cached, and non-UTF-8 names stayed quiet"
