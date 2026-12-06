@@ -20,7 +20,7 @@ SlimServe on Phoenix 1.8: a server-rendered web app, no database.
   `mix ci`, is never skipped or silenced.
 - UI follows the graphite-ui skill: its tokens and component CSS live in `assets/css/app.css`.
   Load the skill before building or restyling any screen. There is no daisyUI.
-- The browser pipeline sends `content-security-policy: default-src 'self'; img-src 'self' data:; base-uri 'self'; frame-ancestors 'self'`.
+- The browser pipeline sends `content-security-policy: default-src 'self'; img-src 'self' data:; base-uri 'self'; frame-ancestors 'self'; form-action 'self'`.
   So no inline `<script>` or `<style>`, and no `style=` attributes: put CSS in `app.css` and JS in
   `assets/js/` or a colocated hook.
 

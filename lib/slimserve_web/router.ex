@@ -9,7 +9,8 @@ defmodule SlimServeWeb.Router do
     # data: images: the heroicons masks and the graphite grain are inline SVG data URLs.
     # Before the login gate, so its refusals carry the headers too.
     plug :put_secure_browser_headers, %{
-      "content-security-policy" => "default-src 'self'; img-src 'self' data:; base-uri 'self'; frame-ancestors 'self'"
+      "content-security-policy" =>
+        "default-src 'self'; img-src 'self' data:; base-uri 'self'; frame-ancestors 'self'; form-action 'self'"
     }
 
     # Before CSRF, so with neither password set a POST to the login paths gets the 404 of an unserved path.

@@ -6,6 +6,8 @@ defmodule SlimServeWeb.BrowseTest do
 
   @moduletag :tmp_dir
 
+  @csp "default-src 'self'; img-src 'self' data:; base-uri 'self'; frame-ancestors 'self'; form-action 'self'"
+
   # The canary sits one level above the root, so a traversal that works has something to fetch.
   setup %{tmp_dir: tmp_dir} do
     root = Path.join(tmp_dir, "root")
@@ -107,6 +109,7 @@ defmodule SlimServeWeb.BrowseTest do
 
       assert csp =~ "base-uri 'self'"
       assert csp =~ "frame-ancestors 'self'"
+      assert csp =~ "form-action 'self'"
       refute csp =~ "nonce-"
     end
   end
@@ -164,9 +167,7 @@ defmodule SlimServeWeb.BrowseTest do
       assert get_resp_header(conn, "content-type") == ["text/plain"]
       assert get_resp_header(conn, "x-content-type-options") == ["nosniff"]
 
-      assert get_resp_header(conn, "content-security-policy") == [
-               "default-src 'self'; img-src 'self' data:; base-uri 'self'; frame-ancestors 'self'"
-             ]
+      assert get_resp_header(conn, "content-security-policy") == [@csp]
 
       assert conn |> get("/page.html") |> get_resp_header("content-type") == ["text/html"]
     end
@@ -196,6 +197,35 @@ defmodule SlimServeWeb.BrowseTest do
       plant(root, "favicon.ico", "mine")
 
       assert conn |> get("/favicon.ico") |> response(200) == "mine"
+    end
+  end
+
+  describe "Downloads that can run script" do
+    test "Scenario: A script file downloads as plain text", %{conn: conn, root: root} do
+      plant(root, "x.js", "1")
+      plant(root, "a.mjs", "2")
+      # ConnTest skips CSRF by default; a real browser's GET meets Plug's cross-origin script check.
+      conn = put_private(conn, :plug_skip_csrf_protection, false)
+
+      for path <- ~w(/x.js /a.mjs), site <- [nil, "cross-site"] do
+        sent = if site, do: put_req_header(conn, "sec-fetch-site", site), else: conn
+        sent = get(sent, path)
+        assert response(sent, 200), "#{path} #{site}"
+        assert get_resp_header(sent, "content-type") == ["text/plain"]
+        assert get_resp_header(sent, "x-content-type-options") == ["nosniff"]
+      end
+    end
+
+    test "Scenario: An HTML or SVG download is sandboxed", %{conn: conn, root: root} do
+      for name <- ~w(x.html x.svg x.xml x.txt x.pdf), do: plant(root, name, "x")
+
+      for path <- ~w(/x.html /x.svg /x.xml) do
+        assert conn |> get(path) |> get_resp_header("content-security-policy") == [@csp <> "; sandbox"], path
+      end
+
+      for path <- ~w(/x.txt /x.pdf) do
+        assert conn |> get(path) |> get_resp_header("content-security-policy") == [@csp], path
+      end
     end
   end
 
@@ -237,6 +267,19 @@ defmodule SlimServeWeb.BrowseTest do
       end
     end
 
+    test "a range of a script file answers 206 as plain text", %{conn: conn, root: root} do
+      plant(root, "x.js", "0123456789")
+
+      conn =
+        conn
+        |> put_private(:plug_skip_csrf_protection, false)
+        |> put_req_header("range", "bytes=2-5")
+        |> get("/x.js")
+
+      assert response(conn, 206) == "2345"
+      assert get_resp_header(conn, "content-type") == ["text/plain"]
+    end
+
     # put_req_header replaces, so the second header goes on the list by hand.
     test "Scenario: Two Range headers answer the full 200", %{conn: conn} do
       conn = %{conn | req_headers: [{"range", "bytes=0-1"}, {"range", "bytes=2-3"} | conn.req_headers]}
@@ -274,8 +317,7 @@ defmodule SlimServeWeb.BrowseTest do
       assert [] == LazyHTML.attribute(LazyHTML.query(document, "#edit-login, #logout-form"), "id")
       refute LazyHTML.text(document) =~ path
 
-      assert ["default-src 'self'; img-src 'self' data:; base-uri 'self'; frame-ancestors 'self'"] ==
-               get_resp_header(refused, "content-security-policy")
+      assert [@csp] == get_resp_header(refused, "content-security-policy")
 
       assert plain |> dispatch(SlimServeWeb.Endpoint, method, path) |> response(404) == "Not Found"
     end
