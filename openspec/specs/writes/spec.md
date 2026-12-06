@@ -125,8 +125,9 @@ A server SHALL refuse to boot when the write password equals the viewer password
 
 With write rights, a listing SHALL upload files, create a folder, rename or move an entry to a
 path from the root, and delete a file, a link (never its target) or a folder with everything in
-it. A folder that holds files SHALL go only after a confirm bar that counts them, which asks again
-when the folder or its count changed. Other open pages SHALL update through the live listing.
+it. A folder that holds files SHALL go only after a confirm bar that counts them, names that are
+not valid UTF-8 included. The bar SHALL ask again when the folder or its count changed. Other open
+pages SHALL update through the live listing.
 Without write rights every write event SHALL be refused.
 
 #### Scenario: A writer uploads, makes a folder, moves a file there and back and deletes it, and another page follows
@@ -188,6 +189,12 @@ Without write rights every write event SHALL be refused.
 - **WHEN** a writer deletes a folder that holds two files, one of them a dot-file in a subfolder
 - **THEN** a confirm bar counts 2 files and the folder stays
 - **AND** cancel keeps the folder, and confirming deletes it
+
+#### Scenario: A folder holding only a name that is not valid UTF-8 is deleted after the confirm bar that counts it
+
+- **WHEN** a writer deletes a folder whose only entry is `bad-\xFF.txt`
+- **THEN** a confirm bar counts 1 file and the folder stays
+- **AND** confirming deletes it
 
 #### Scenario: A folder that gained a file after the confirm bar opened stays, and the bar counts again
 
