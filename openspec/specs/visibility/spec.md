@@ -4,7 +4,10 @@
 
 SlimServe serves one root and only part of it: nothing outside the root, no dot-file, and nothing
 a `.slimserveignore` file hides. This spec states which paths are visible, and that every other
-path answers alike.
+path answers alike. On a case-insensitive file system, changing the case of a name defeats each
+pattern that spells that name, and a folder move can then reveal an entry its ignore rules hid. A
+folder requested that way lists its contents, and with write rights the name can be renamed,
+moved, deleted or written into. So the root must be on a case-sensitive file system.
 
 ## Requirements
 

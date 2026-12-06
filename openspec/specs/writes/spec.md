@@ -317,9 +317,9 @@ known MIME type.
 
 A write SHALL be refused when it names a dot-file, a name with a "/", an empty or non-UTF-8 name,
 an ignored name by its requested or resolved path, a path outside the root or under a hidden or
-ignored folder, or an existing name, so nothing is ever overwritten. A folder whose subtree holds
-an entry an ignore pattern hides at its current path SHALL not move, and a folder SHALL not move
-into itself.
+ignored folder, or an existing name. A folder whose subtree holds an entry an ignore pattern hides
+at its current path SHALL not move, and a folder SHALL not move into itself. On local storage, an
+empty folder made at the same moment as a folder move or rename onto its name can be replaced.
 
 #### Scenario: A write path that climbs out, hides a slash, or names a hidden or ignored entry is refused
 
