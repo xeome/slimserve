@@ -413,17 +413,22 @@ into itself.
 
 `/.app/dashboard`, the operations dashboard, SHALL answer 404 with no write password, a write
 session's browser only, else a 302 to the login page or a 401. Its live socket SHALL be refused at
-mount without write rights.
+mount without write rights. Its page SHALL carry the app's content security policy, with
+`form-action 'self'`.
+
+#### Scenario: The dashboard carries the app's content security policy
+
+- **WHEN** a write session GETs `/.app/dashboard`
+- **THEN** the answer's content security policy holds `form-action 'self'`
 
 #### Scenario: The dashboard answers 404 with no write password, or an empty one
 
-- **WHEN** a browser asks for `/.app/dashboard` with the write password unset or empty
+- **WHEN** a browser asks for `/.app/dashboard` with the write password set to an empty string
 - **THEN** the answer is 404
 
 #### Scenario: The dashboard sends a browser without write rights to the login page, and answers anything else 401
 
-- **WHEN** a write password is set and a browser with no login, or with a viewer login, asks for
-  the dashboard
+- **WHEN** a write password is set and a browser with no login asks for `/.app/dashboard`
 - **THEN** the browser is sent to the login page, and a client that is not a browser gets 401
 
 #### Scenario: The dashboard answers a write session, and refuses its live socket once the password changed

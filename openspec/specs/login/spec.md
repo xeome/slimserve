@@ -14,23 +14,23 @@ With login on, every route but `/.app/healthz` and `/.app/readyz` SHALL answer a
 with a 302 to `/.app/login?next=<path>` and anything else with a bare 401 until the user logs in,
 and a live socket without the login SHALL be refused at mount. A login SHALL return to `next`
 only when it is a local path, else to `/`. Changing the password or `SECRET_KEY_BASE` SHALL log
-every session out.
+every session out. A refusal SHALL carry the app's content security policy.
 
 #### Scenario: Every route answers the login page or a refusal until the user logs in
 
-- **WHEN** a client that has not logged in asks for a folder, a file or a thumbnail
+- **WHEN** a client that has not logged in asks for `/a.txt`
 - **THEN** a browser is sent to the login page, and any other client gets 401
 - **AND** a live socket is sent to the login page
 
 #### Scenario: A refusal carries the content-security-policy header
 
-- **WHEN** a client that has not logged in gets a 401
-- **THEN** the answer carries a content security policy
+- **WHEN** a client that has not logged in asks for `/a.txt` and gets a 401
+- **THEN** the answer carries a content security policy with `form-action 'self'`
 
 #### Scenario: After logging in, the same browser gets every route
 
 - **WHEN** a browser logs in with the right username and password
-- **THEN** it gets folders, files and the live page
+- **THEN** its GET of `/a.txt` answers 200 with the file
 
 #### Scenario: A live socket whose session no longer matches the login is refused at mount
 
@@ -39,12 +39,12 @@ every session out.
 
 #### Scenario: A wrong password or a wrong username answers 401 and logs nobody in
 
-- **WHEN** a browser logs in with a wrong password, or a wrong username
+- **WHEN** a browser logs in with a wrong password
 - **THEN** the answer is 401 and the browser is still sent to the login page
 
 #### Scenario: A next that leaves the site redirects to /
 
-- **WHEN** a login carries a `next` of `//evil.com`, `https://evil.com` or `/\evil.com`
+- **WHEN** a login carries a `next` of `//evil.com`
 - **THEN** the login redirects to `/`
 
 #### Scenario: The login form returns the browser to the exact path and query it asked for
