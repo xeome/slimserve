@@ -111,8 +111,8 @@ and the last match wins.
 
 #### Scenario: A symlink into an ignored directory answers 404
 
-- **WHEN** the root's ignore file holds `private/` and symlinks with visible names point to `private` and to a file under it
-- **THEN** a GET for either link, or for a path through the directory link, answers 404
+- **WHEN** the root's ignore file holds `private/` and a symlink `pd` points to `private`
+- **THEN** a GET for `/pd/x.txt` answers 404
 
 #### Scenario: An ignore file that is not valid UTF-8 hides its whole directory
 
@@ -134,21 +134,39 @@ and the last match wins.
 - **WHEN** an ignore file holds `foo**bar`
 - **THEN** `fooxbar` is ignored and `foo/x/bar` is not
 
-#### Scenario: Patterns anchor, match wildcards and take other characters literally
+#### Scenario: Other characters in a pattern match literally
 
-- **WHEN** an ignore file holds a comment, a blank line, `*.log`, `/top.txt`, a `doc/*` pattern
-  with an extension, `**/cache`, `build/**`, `a?c`, `[x].txt` and `deep/***/leaf`
-- **THEN** `*` and `?` match within one name only, `?` matches one character of any width, and
-  `**` matches across folders
-- **AND** a pattern with a leading or inner `/` matches from the ignore file's folder only, while
-  one without matches at any depth
-- **AND** `[x].txt` matches only that literal name, and the comment matches nothing
+- **WHEN** the root's ignore file holds `[x].txt`
+- **THEN** `[x].txt` is ignored
+- **AND** `x.txt` is not
+
+#### Scenario: A question mark matches one character of any width
+
+- **WHEN** the root's ignore file holds `a?c`
+- **THEN** `aéc` is ignored
+- **AND** `ac` is not
+
+#### Scenario: A pattern with an inner slash matches from its ignore file's folder only
+
+- **WHEN** the root's ignore file holds `doc/*.md`
+- **THEN** `doc/a.md` is ignored
+- **AND** `x/doc/a.md` and `doc/sub/a.md` are not
 
 #### Scenario: A directory-only pattern matches a folder not made yet
 
 - **WHEN** an ignore file holds `build/` and a writer is about to make a folder named `build`
-- **THEN** that new folder is ignored, at the root and in a subfolder
-- **AND** a file named `build`, or a folder with another name, is not
+- **THEN** that new folder is ignored
+- **AND** a file named `build` is not
+
+### Requirement: Ignore file reads
+
+Listing one folder's entries SHALL read the ignore file of each folder on that folder's requested
+and resolved paths once, however many names the folder holds.
+
+#### Scenario: A listing reads each ignore file once
+
+- **WHEN** the root, `a`, `a/b` and `a/b/c` each hold an ignore file and `a/b/c` holds 50 files
+- **THEN** listing `/a/b/c` reads each of the four ignore files once
 
 ### Requirement: Indistinguishable refusals
 

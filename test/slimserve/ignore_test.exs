@@ -4,7 +4,7 @@ defmodule SlimServe.IgnoreTest do
   alias SlimServe.Ignore
 
   @tag :tmp_dir
-  test "Scenario: Patterns anchor, match wildcards and take other characters literally", %{tmp_dir: root} do
+  test "Scenario: A pattern with an inner slash matches from its ignore file's folder only", %{tmp_dir: root} do
     File.write!(Path.join(root, ".slimserveignore"), """
     # a comment, then a blank line
 
@@ -14,7 +14,6 @@ defmodule SlimServe.IgnoreTest do
     **/cache
     build/**
     a?c
-    [x].txt
     deep/***/leaf
     """)
 
@@ -33,16 +32,30 @@ defmodule SlimServe.IgnoreTest do
       {"build/x/y", true},
       {"build", false},
       {"abc", true},
-      {"aéc", true},
       {"a/c", false},
-      {"ac", false},
-      {"[x].txt", true},
-      {"x.txt", false},
       {"deep/x/y/leaf", true},
       {"# a comment, then a blank line", false}
     ]
 
     for {path, expected} <- cases do
+      assert Ignore.ignored?(root, String.split(path, "/")) == expected, path
+    end
+  end
+
+  @tag :tmp_dir
+  test "Scenario: Other characters in a pattern match literally", %{tmp_dir: root} do
+    File.write!(Path.join(root, ".slimserveignore"), "[x].txt\n")
+
+    for {path, expected} <- [{"[x].txt", true}, {"x.txt", false}] do
+      assert Ignore.ignored?(root, String.split(path, "/")) == expected, path
+    end
+  end
+
+  @tag :tmp_dir
+  test "Scenario: A question mark matches one character of any width", %{tmp_dir: root} do
+    File.write!(Path.join(root, ".slimserveignore"), "a?c\n")
+
+    for {path, expected} <- [{"aéc", true}, {"ac", false}] do
       assert Ignore.ignored?(root, String.split(path, "/")) == expected, path
     end
   end
