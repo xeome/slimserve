@@ -993,6 +993,7 @@ defmodule SlimServeWeb.ListingLive do
               const path = new URL(href).pathname
               // A breadcrumb's href escapes ( ) ! ' * where a typed URL may not.
               if (decode(path) === decode(this.el.dataset.path)) return
+              // A reply after this view is destroyed never navigates: LiveView 1.2.15's View.wrapPush runs no reply callback then, so this promise never settles.
               open(path).then(ok => ok ? history.pushState({slimserve: true}, "", href) : location.assign(href))
             }
             document.addEventListener("click", this.onClick)
