@@ -137,12 +137,14 @@ defmodule SlimServe.S3Fixture do
     "http://127.0.0.1:#{port}"
   end
 
+  # The listen socket belongs to the test process, which can exit before the supervisor stops this task.
   defp accept(listen, upstream, rule) do
-    {:ok, client} = :gen_tcp.accept(listen)
-    {:ok, pid} = Task.start(fn -> receive(do: (:go -> relay(client, upstream, rule))) end)
-    :ok = :gen_tcp.controlling_process(client, pid)
-    send(pid, :go)
-    accept(listen, upstream, rule)
+    with {:ok, client} <- :gen_tcp.accept(listen) do
+      {:ok, pid} = Task.start(fn -> receive(do: (:go -> relay(client, upstream, rule))) end)
+      :ok = :gen_tcp.controlling_process(client, pid)
+      send(pid, :go)
+      accept(listen, upstream, rule)
+    end
   end
 
   # One request per upstream connection: the forwarded request asks MinIO to close after answering.
