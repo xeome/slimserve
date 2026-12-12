@@ -24,7 +24,6 @@ defmodule SlimServe.Application do
          ext: "bin",
          dir: Application.fetch_env!(:slimserve, :download_cache_dir),
          max_bytes: Application.fetch_env!(:slimserve, :download_cache_bytes)},
-      s3? && Application.get_env(:slimserve, :write_password) != nil && SlimServe.Storage.S3.Capabilities,
       not s3? && root && {SlimServe.Watcher, root: root},
       SlimServe.RenderQueue,
       SlimServeWeb.Endpoint,

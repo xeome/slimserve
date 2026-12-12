@@ -6,7 +6,6 @@ defmodule SlimServeWeb.S3IntegrationTest do
   import SlimServeWeb.ListingHelpers
 
   alias SlimServe.S3Fixture, as: S3
-  alias SlimServe.Storage.S3.Capabilities
   alias Vix.Vips.Image
 
   @moduletag :s3
@@ -105,7 +104,6 @@ defmodule SlimServeWeb.S3IntegrationTest do
   end
 
   describe "writing to a bucket" do
-    # A MinIO that ignores a stale DELETE If-Match logs that move and delete check for themselves.
     @describetag capture_log: true
 
     setup %{conn: conn} do
@@ -119,7 +117,6 @@ defmodule SlimServeWeb.S3IntegrationTest do
 
     test "Scenario: On a bucket, a writer uploads, makes a folder, moves a file there and back and deletes it, and another page follows",
          %{writer: writer, bucket: bucket} do
-      assert %{put: true, mkdir: true} = Capabilities.check()
       {:ok, view, _html} = live(writer, "/")
       {:ok, other, _html} = live(writer, "/")
 
@@ -148,7 +145,6 @@ defmodule SlimServeWeb.S3IntegrationTest do
 
     test "Scenario: An upload or a new folder onto a name taken after the fresh check is refused, and the winner stays",
          %{writer: writer, bucket: bucket} do
-      Capabilities.check()
       {:ok, view, _html} = live(writer, "/")
 
       # The fresh check's last question is a HEAD of the exact key; the winner lands right after it.
@@ -164,7 +160,6 @@ defmodule SlimServeWeb.S3IntegrationTest do
 
     test "Scenario: A folder moves key by key to the exact new keys, markers and dot-files included",
          %{writer: writer, bucket: bucket} do
-      Capabilities.check()
       seed = %{"c/" => "", "c/d/" => "", "c/d/x.txt" => "x", "c/.env" => "secret", "c/sp ace/y+z.txt" => "yz"}
       for {key, body} <- seed, do: S3.put(bucket, key, body)
       S3.put(bucket, "cc/keep.txt", "k")
@@ -181,7 +176,6 @@ defmodule SlimServeWeb.S3IntegrationTest do
 
     test "Scenario: A folder holding a file its ignore rules hide does not move, even when the cached rules are older",
          %{writer: writer, bucket: bucket} do
-      Capabilities.check()
       S3.put(bucket, "a/deep/secret.txt", "s")
       {:ok, view, _html} = live(writer, "/")
       assert hrefs(render(view)) == ["/a"]
@@ -194,7 +188,6 @@ defmodule SlimServeWeb.S3IntegrationTest do
     end
 
     test "Scenario: A file off the type list moves when it keeps its extension", %{writer: writer, bucket: bucket} do
-      Capabilities.check()
       Application.put_env(:slimserve, :upload_types, [".txt", ".jpg"])
       S3.put(bucket, "sub/", "")
       S3.put(bucket, "x.svg", "s")
@@ -208,7 +201,6 @@ defmodule SlimServeWeb.S3IntegrationTest do
     end
 
     test "Scenario: A move uses the entry's kind now, not the kind the page listed", %{writer: writer, bucket: bucket} do
-      Capabilities.check()
       Application.put_env(:slimserve, :upload_types, [".txt"])
       S3.put(bucket, "k", "a file")
       {:ok, view, _html} = live(writer, "/")
@@ -222,7 +214,6 @@ defmodule SlimServeWeb.S3IntegrationTest do
 
     test "Scenario: A bucket folder with files is deleted only after the bar that counts them, and asks again after a change",
          %{writer: writer, bucket: bucket} do
-      Capabilities.check()
       S3.put(bucket, "sub/", "")
       S3.put(bucket, "sub/x.txt", "x")
       S3.put(bucket, "sub/deep/.y", "y")
@@ -244,7 +235,6 @@ defmodule SlimServeWeb.S3IntegrationTest do
     end
 
     test "Scenario: A folder holding only empty folders is deleted only after the bar", %{writer: writer, bucket: bucket} do
-      Capabilities.check()
       S3.put(bucket, "sub/", "")
       S3.put(bucket, "sub/deep/", "")
       {:ok, view, _html} = live(writer, "/")
@@ -257,7 +247,6 @@ defmodule SlimServeWeb.S3IntegrationTest do
     @tag :proxied
     test "Scenario: A folder delete that fails for one key reports a partial outcome and keeps that key",
          %{writer: writer, bucket: bucket, rules: rules} do
-      Capabilities.check()
       for key <- ~w(f/a.txt f/b.txt f/c.txt), do: S3.put(bucket, key, key)
       {:ok, view, _html} = live(writer, "/")
       remove(view, "f")
@@ -271,37 +260,6 @@ defmodule SlimServeWeb.S3IntegrationTest do
       assert view |> element("#flash-error") |> render() =~ "Part of that change was refused."
     end
 
-    # A provider that answers 200 to a conditional write it did not honour fails the check.
-    @tag :proxied
-    @tag capture_log: true
-    test "Scenario: Without the no-clobber guarantees, upload and new folder are refused, and move and delete still work",
-         %{writer: writer, bucket: bucket, rules: rules} do
-      Agent.update(rules, fn _rule ->
-        fn request ->
-          if request.method == "PUT" and List.keymember?(request.headers, "if-none-match", 0),
-            do: {:respond, 200},
-            else: :pass
-        end
-      end)
-
-      assert %{put: false, mkdir: false, slash_put: false} = Capabilities.check()
-      # From here every write reaches MinIO, so only the app's own refusal can keep the bucket unchanged.
-      Agent.update(rules, fn _rule -> fn _request -> :pass end end)
-      S3.put(bucket, "m.txt", "m")
-      S3.put(bucket, "e.txt", "")
-      {:ok, view, _html} = live(writer, "/")
-
-      upload(view, "u.txt", "u")
-      assert has_element?(view, "#flash-error")
-      view |> element("#mkdir-form") |> render_submit(%{"name" => "dir"})
-      assert S3.objects(bucket) == %{"m.txt" => "m", "e.txt" => ""}
-
-      rename(view, "m.txt", "moved.txt")
-      rename(view, "e.txt", "e2.txt")
-      remove(view, "moved.txt")
-      assert S3.objects(bucket) == %{"e2.txt" => ""}
-    end
-
     @tag :tmp_dir
     test "Scenario: A replaced image gets a new thumbnail URL and the new thumbnail",
          %{writer: writer, conn: conn, bucket: bucket, tmp_dir: tmp_dir} do
@@ -309,7 +267,6 @@ defmodule SlimServeWeb.S3IntegrationTest do
       :ok = Supervisor.terminate_child(SlimServe.Supervisor, SlimServe.ThumbCache)
       on_exit(fn -> {:ok, _pid} = Supervisor.restart_child(SlimServe.Supervisor, SlimServe.ThumbCache) end)
       start_supervised!({SlimServe.ThumbCache, dir: tmp_dir, max_bytes: 1024 * 1024})
-      Capabilities.check()
       S3.put(bucket, "p.png", png([200, 0, 0]))
       {:ok, view, _html} = live(writer, "/")
       [old_thumb] = thumbs(view)

@@ -7,7 +7,6 @@ defmodule SlimServe.S3IntegrationTest do
 
   alias SlimServe.S3Fixture, as: S3
   alias SlimServe.Storage
-  alias SlimServe.Storage.S3.Capabilities
   alias SlimServe.Storage.S3.Metadata
   alias SlimServe.ThumbCache
   alias Vix.Vips.Image
@@ -72,7 +71,6 @@ defmodule SlimServe.S3IntegrationTest do
     S3.put(bucket, "a/sub/d.txt", "d")
     S3.put(bucket, "z/y.txt", "y")
     S3.put(bucket, "r.txt", "r")
-    Capabilities.check()
 
     {:ok, view, _html} = live(conn, "/a")
 
@@ -133,7 +131,6 @@ defmodule SlimServe.S3IntegrationTest do
     S3.put(bucket, "a/sub/c.txt", "c")
     S3.put(bucket, "a/w/d.txt", "d")
     S3.put(bucket, "z/y.txt", "y")
-    Capabilities.check()
     {:ok, view, _html} = live(conn, "/a")
     # So a re-count of an unchanged subfolder would have to reach the store.
     empty_cache()
@@ -153,7 +150,6 @@ defmodule SlimServe.S3IntegrationTest do
   test "Scenario: A change made while the page lists its folder still reaches the page", %{conn: conn, tmp_dir: tmp_dir} do
     bucket = S3.serve()
     S3.put(bucket, "a/x.txt", "x")
-    Capabilities.check()
     conn = get(conn, "/a")
     # An empty cache, so the connected mount asks the store for the listing.
     empty_cache()

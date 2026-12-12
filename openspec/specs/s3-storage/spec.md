@@ -2,9 +2,12 @@
 
 ## Purpose
 
-SlimServe can serve a private bucket of any S3-compatible store, MinIO included, instead of a
+SlimServe can serve a private bucket of an S3-compatible store, MinIO included, instead of a
 folder on disk. The store SHALL honour `If-Match` on a GET, because that is how the server learns
-that an object changed in the bucket directly. This spec states the settings, how a bucket lists
+that an object changed in the bucket directly. It SHALL honour `If-None-Match` on a PUT and on a
+CompleteMultipartUpload. It SHALL accept `If-Match` on a DELETE, which it may ignore, and
+`x-amz-copy-source-if-match` on a part copy. A store that rejects either of those two cannot
+delete or move files. This spec states the settings, how a bucket lists
 and downloads, how the server keeps the store's work low, and how writes behave on a store. How
 fresh a listing is across nodes, and after an edit made in the bucket directly, is the system
 spec's. A folder move checks the folder's new name once and then moves each key as a file move
@@ -356,32 +359,23 @@ while the store fails.
 - **WHEN** a change lands right after a page's own listing of its folder comes back from the store
 - **THEN** the page shows the change
 
-### Requirement: Conditional-write check
+### Requirement: Conditional writes
 
-With `SLIMSERVE_WRITE_PASSWORD` set, the server SHALL first write and remove a few objects under
-a hidden prefix of the bucket to learn which conditional writes the store
-enforces. Uploads and new folders SHALL be refused, with a warning at boot, unless the store
-refuses to overwrite an existing key. Move and delete SHALL check for themselves where the store
-did not show the guarantee the write needs (`If-Match` for the source, `If-None-Match` for the
-target).
+Every upload, new folder and move SHALL send `If-None-Match` on its write, so the store refuses
+to overwrite an existing key. Every part copy SHALL send the source's ETag as
+`x-amz-copy-source-if-match`. Every delete SHALL read the object again and compare its ETag with
+the one it found, and SHALL then send a DELETE that carries `If-Match`.
 
-#### Scenario: The start-up check removes every version and upload it made, including those whose answer was lost
+#### Scenario: A file replaced after the delete found it is kept
 
-- **WHEN** the check runs on a versioned bucket and the answers to one write and one upload are lost
-- **THEN** the bucket keeps no version and no open upload the check made
-- **AND** the lost write still proves the store refuses overwrites, so uploads stay allowed, and
-  the lost upload proves nothing
+- **WHEN** `a.txt` is replaced in the bucket after a delete looked it up and before the delete's
+  own check
+- **THEN** the delete reports a failure and the new `a.txt` stays
 
-#### Scenario: A start-up check write that never lands fails the boot
+#### Scenario: A request right after a refused write is answered
 
-- **WHEN** the store answers every write of the check with 503
-- **THEN** the check fails, the server learns no guarantee, and the boot fails
-
-#### Scenario: Without the no-clobber guarantees, upload and new folder are refused, and move and delete still work
-
-- **WHEN** the store answers a conditional write it did not honour with 200
-- **THEN** uploads and new folders are refused with an error and the bucket is unchanged
-- **AND** moves and deletes still work
+- **WHEN** the store refuses a move's write to `f.txt` with 412 and closes its connection
+- **THEN** a download of `a.txt` right after it is answered
 
 #### Scenario: An upload or a new folder onto a name taken after the fresh check is refused, and the winner stays
 
@@ -392,9 +386,7 @@ target).
 
 Bucket writes SHALL behave as on disk, except as this spec states. A move SHALL be a copy then a
 delete, key by key, and files over 5 GiB SHALL copy in 5 GiB parts. A move or delete that fails
-part-way SHALL say so and leave what it did. Where the conditional-write check did not show that the
-store refuses to overwrite a key for the kind of write a move makes, the move checks that its target
-key is absent and then writes it. So a key written at the same moment can be overwritten.
+part-way SHALL say so and leave what it did.
 
 #### Scenario: On a bucket, a writer uploads, makes a folder, moves a file there and back and deletes it, and another page follows
 

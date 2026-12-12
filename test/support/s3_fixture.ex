@@ -25,14 +25,9 @@ defmodule SlimServe.S3Fixture do
     bucket = "slimserve-#{System.unique_integer([:positive])}-#{System.os_time(:millisecond)}"
     %{status: 200} = raw(bucket, :put, "")
 
-    if opts[:versioned] do
-      body = ~s(<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>)
-      %{status: 200} = raw(bucket, :put, "", params: [versioning: ""], body: body)
-    end
-
     Application.put_env(:slimserve, :storage, :s3)
     Application.put_env(:slimserve, :s3, config(bucket, Keyword.get(opts, :endpoint, endpoint())))
-    on_exit(fn -> for key <- [:storage, :s3, :s3_capabilities], do: Application.delete_env(:slimserve, key) end)
+    on_exit(fn -> for key <- [:storage, :s3], do: Application.delete_env(:slimserve, key) end)
 
     cache_dir = Path.join(System.tmp_dir!(), bucket)
     on_exit(fn -> File.rm_rf!(cache_dir) end)
@@ -123,14 +118,6 @@ defmodule SlimServe.S3Fixture do
     end
   end
 
-  def versions(bucket, prefix) do
-    %{status: 200, body: body} = raw(bucket, :get, "", params: [versions: "", prefix: prefix])
-    result = body["ListVersionsResult"] || %{}
-
-    for entry <- List.wrap(result["Version"]) ++ List.wrap(result["DeleteMarker"]),
-        do: {entry["Key"], entry["VersionId"]}
-  end
-
   @doc """
   A TCP proxy in front of MinIO; returns its endpoint. Each request, as `%{method, path, headers, body}`
   (path still URL-encoded, starting with the bucket), goes through `rule`, which answers:
@@ -140,6 +127,7 @@ defmodule SlimServe.S3Fixture do
     * `{:truncate, n}` - forward it and relay only the answer's head and first `n` body bytes, then close.
     * `{:header, name, value}` - forward it and relay the answer with that header's value replaced.
     * `{:respond, status}` or `{:respond, status, body}` - answer without forwarding.
+    * `{:respond_close, status}` - as MinIO answers a refused write.
   """
   def proxy(rule) do
     {:ok, listen} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
@@ -166,6 +154,7 @@ defmodule SlimServe.S3Fixture do
 
       case verdict do
         :drop -> :ok
+        {:respond_close, status} -> respond_close(client, request, status, answer)
         {:truncate, n} -> :gen_tcp.send(client, [head, "\r\n\r\n", binary_part(body, 0, min(n, byte_size(body)))])
         {:header, name, value} -> :gen_tcp.send(client, [replace_header(head, name, value), "\r\n\r\n", body])
         _whole -> :gen_tcp.send(client, answer)
@@ -177,14 +166,29 @@ defmodule SlimServe.S3Fixture do
     :gen_tcp.close(client)
   end
 
+  defp respond_close(client, request, status, answer) do
+    if close?(request) do
+      :gen_tcp.send(client, answer)
+    else
+      :gen_tcp.send(client, response(status, "", false))
+      read_request(client, "")
+    end
+  end
+
+  defp close?(request),
+    do: Enum.any?(request.headers, fn {k, v} -> k == "connection" and String.downcase(v) == "close" end)
+
   defp answer({:respond, status}, _request, _upstream), do: response(status, "")
+  defp answer({:respond_close, status}, _request, _upstream), do: response(status, "")
   defp answer({:respond, status, body}, _request, _upstream), do: response(status, body)
   defp answer(_forward, request, upstream), do: forward(request, upstream)
 
-  defp response(status, body),
-    do:
-      "HTTP/1.1 #{status} Stub\r\ncontent-length: #{byte_size(body)}\r\ncontent-type: application/xml\r\nconnection: close\r\n\r\n" <>
-        body
+  defp response(status, body, close? \\ true) do
+    close = if close?, do: "connection: close\r\n", else: ""
+
+    "HTTP/1.1 #{status} Stub\r\ncontent-length: #{byte_size(body)}\r\ncontent-type: application/xml\r\n#{close}\r\n" <>
+      body
+  end
 
   defp read_request(socket, buffer) do
     case :binary.split(buffer, "\r\n\r\n") do

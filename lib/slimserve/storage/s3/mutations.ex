@@ -3,26 +3,22 @@ defmodule SlimServe.Storage.S3.Mutations do
   S3 cannot reserve a name as both a file and a folder at once,
   so a conflict seen here is refused and one that lands after the check is not prevented.
 
-  A no-clobber guarantee is sent to the provider only when `SlimServe.Storage.S3.Capabilities`
-  showed at start that it enforces it. Upload and new folder need theirs and are refused without it.
-  Move and Delete instead check the ETag or the absence themselves just before acting, which leaves
-  a short window for a concurrent change.
+  A store may accept If-Match on a DELETE without enforcing it, which leaves a short window for a concurrent change.
   """
 
   alias SlimServe.Root
   alias SlimServe.Storage
   alias SlimServe.Storage.S3
-  alias SlimServe.Storage.S3.Capabilities
   alias SlimServe.Storage.S3.Client
   alias SlimServe.Storage.S3.Metadata
 
-  @if_none_match [{"if-none-match", "*"}]
+  # MinIO drops its connection after refusing a write, and says so only when the request asked it to close.
+  @if_none_match [{"if-none-match", "*"}, {"connection", "close"}]
   # The largest part S3 copies in one request.
   @part 5 * 1024 * 1024 * 1024
 
   def upload(segments, name, tmp) do
-    with true <- proven?(:put),
-         {:ok, key} <- fresh(segments, name, false),
+    with {:ok, key} <- fresh(segments, name, false),
          {:ok, %File.Stat{size: size}} <- File.stat(tmp) do
       headers = [{"content-length", Integer.to_string(size)} | @if_none_match]
       put = Client.request(:put, key, body: File.stream!(tmp, 65_536), headers: headers)
@@ -33,12 +29,9 @@ defmodule SlimServe.Storage.S3.Mutations do
   end
 
   def mkdir(segments, name) do
-    with true <- proven?(:mkdir),
-         {:ok, key} <- fresh(segments, name, true) do
+    with {:ok, key} <- fresh(segments, name, true) do
       put = Client.request(:put, key <> "/", body: "", headers: @if_none_match)
       announce(written(put), [segments ++ [name]], [], [])
-    else
-      _ -> :error
     end
   end
 
@@ -186,13 +179,10 @@ defmodule SlimServe.Storage.S3.Mutations do
     if size == 0 or slash?(key), do: copy_bytes(object, dest), else: copy_multipart(object, dest)
   end
 
-  defp copy_bytes(%{key: key, etag: etag, size: size}, dest) do
-    guarantee = if(slash?(key), do: if(size == 0, do: :mkdir, else: :slash_put), else: :put)
-
+  defp copy_bytes(%{key: key, etag: etag}, dest) do
     with {:ok, %{status: 200, body: body} = resp} <- Client.request(:get, key, headers: [{"if-match", etag}]),
          true <- Client.header(resp, "etag") == etag,
-         {:ok, headers} <- absent(guarantee, dest),
-         {:ok, %{status: 200}} <- Client.request(:put, dest, body: body, headers: headers) do
+         {:ok, %{status: 200}} <- Client.request(:put, dest, body: body, headers: @if_none_match) do
       :ok
     else
       _ -> :error
@@ -202,9 +192,7 @@ defmodule SlimServe.Storage.S3.Mutations do
   defp copy_multipart(%{key: key, etag: etag, size: size}, dest) do
     with {:ok, upload} <- create_upload(dest) do
       result =
-        with {:ok, parts} <- copy_parts(key, etag, size, dest, upload),
-             {:ok, headers} <- absent(:complete, dest),
-             do: complete(dest, upload, parts, headers)
+        with {:ok, parts} <- copy_parts(key, etag, size, dest, upload), do: complete(dest, upload, parts)
 
       if result != :ok, do: abort(dest, upload)
       result
@@ -217,31 +205,19 @@ defmodule SlimServe.Storage.S3.Mutations do
     |> Enum.reduce_while({:ok, []}, fn {first, n}, {:ok, parts} ->
       range = "bytes=#{first}-#{min(first + @part, size) - 1}"
 
-      with {:ok, if_match} <- unchanged(:part_copy, key, etag),
-           {:ok, part} <- upload_part_copy(dest, upload, n, key, if_match, range) do
-        {:cont, {:ok, parts ++ [{n, part}]}}
-      else
-        _ -> {:halt, :error}
+      case upload_part_copy(dest, upload, n, key, etag, range) do
+        {:ok, part} -> {:cont, {:ok, parts ++ [{n, part}]}}
+        _error -> {:halt, :error}
       end
     end)
   end
 
   defp delete_key(key, etag) do
-    with {:ok, if_match} <- unchanged(:delete, key, etag),
-         {:ok, %{status: status}} when status in [200, 204] <- Client.request(:delete, key, headers: if_match) do
+    with ^etag <- etag(key),
+         {:ok, %{status: status}} when status in [200, 204] <- Client.request(:delete, key, headers: [{"if-match", etag}]) do
       :ok
     else
       _ -> :error
-    end
-  end
-
-  defp unchanged(guarantee, key, etag) do
-    header = if guarantee == :part_copy, do: "x-amz-copy-source-if-match", else: "if-match"
-
-    cond do
-      proven?(guarantee) -> {:ok, [{header, etag}]}
-      etag(key) == etag -> {:ok, []}
-      true -> :error
     end
   end
 
@@ -251,16 +227,6 @@ defmodule SlimServe.Storage.S3.Mutations do
       _ -> nil
     end
   end
-
-  defp absent(guarantee, key) do
-    cond do
-      proven?(guarantee) -> {:ok, @if_none_match}
-      match?({:ok, %{status: 404}}, Client.request(:head, key)) -> {:ok, []}
-      true -> :error
-    end
-  end
-
-  defp proven?(guarantee), do: Capabilities.get()[guarantee] == true
 
   defp slash?(key), do: String.ends_with?(key, "/")
 
@@ -275,8 +241,12 @@ defmodule SlimServe.Storage.S3.Mutations do
     end
   end
 
-  def upload_part_copy(key, upload, n, source, headers, range) do
-    headers = [{"x-amz-copy-source", Client.copy_source(source)}, {"x-amz-copy-source-range", range} | headers]
+  defp upload_part_copy(key, upload, n, source, etag, range) do
+    headers = [
+      {"x-amz-copy-source", Client.copy_source(source)},
+      {"x-amz-copy-source-range", range},
+      {"x-amz-copy-source-if-match", etag}
+    ]
 
     # A copy can fail after a 200, with an error document as its body.
     with {:ok, %{status: 200} = resp} <-
@@ -288,10 +258,10 @@ defmodule SlimServe.Storage.S3.Mutations do
     end
   end
 
-  def complete(key, upload, parts, headers) do
+  defp complete(key, upload, parts) do
     # A completion can fail after a 200, with an error document as its body.
     with {:ok, %{status: 200} = resp} <-
-           Client.request(:post, key, query: [uploadId: upload], body: completion(parts), headers: headers),
+           Client.request(:post, key, query: [uploadId: upload], body: completion(parts), headers: @if_none_match),
          %{"CompleteMultipartUploadResult" => _result} <- Client.xml(resp) do
       :ok
     else
@@ -299,13 +269,13 @@ defmodule SlimServe.Storage.S3.Mutations do
     end
   end
 
-  def completion(parts) do
+  defp completion(parts) do
     "<CompleteMultipartUpload>" <>
       Enum.map_join(parts, fn {n, etag} -> "<Part><PartNumber>#{n}</PartNumber><ETag>#{escape(etag)}</ETag></Part>" end) <>
       "</CompleteMultipartUpload>"
   end
 
-  def abort(key, upload), do: Client.request(:delete, key, query: [uploadId: upload])
+  defp abort(key, upload), do: Client.request(:delete, key, query: [uploadId: upload])
 
   defp escape(text),
     do: text |> String.replace("&", "&amp;") |> String.replace("\"", "&quot;") |> String.replace("<", "&lt;")

@@ -7,7 +7,6 @@ defmodule SlimServe.S3StorageTest do
 
   alias SlimServe.S3Fixture, as: S3
   alias SlimServe.Storage
-  alias SlimServe.Storage.S3.Capabilities
   alias SlimServe.Storage.S3.Metadata
 
   describe "runtime configuration" do
@@ -100,50 +99,31 @@ defmodule SlimServe.S3StorageTest do
     end
   end
 
-  describe "the start-up capability check" do
+  describe "writing to a bucket" do
     @describetag :s3
-    @describetag capture_log: true
 
-    test "Scenario: The start-up check removes every version and upload it made, including those whose answer was lost" do
-      lost = start_supervised!({Agent, fn -> %{} end})
+    test "Scenario: A file replaced after the delete found it is kept" do
+      bucket = S3.serve()
+      S3.put(bucket, "a.txt", "old")
+      S3.after_request(:head, "a.txt", fn -> S3.put(bucket, "a.txt", "new") end)
 
-      # The put check's first write and the complete check's upload land, but their answers never come back.
-      endpoint =
-        S3.proxy(fn %{method: method, path: path} ->
-          kind =
-            cond do
-              method == "PUT" and String.ends_with?(path, "/put/key") -> :put
-              method == "POST" and String.contains?(path, "/complete/key?uploads") -> :upload
-              true -> nil
-            end
-
-          first? = kind && Agent.get_and_update(lost, &{not Map.has_key?(&1, kind), Map.put_new(&1, kind, path)})
-          if first?, do: :drop, else: :pass
-        end)
-
-      bucket = S3.serve(endpoint: endpoint, versioned: true)
-      capabilities = Capabilities.check()
-
-      assert %{put: _put, upload: upload_path} = Agent.get(lost, & &1)
-      # The lost write still occupied its key; the lost upload left completion unshown.
-      assert {capabilities.put, capabilities.complete} == {true, false}
-      assert S3.versions(bucket, ".slimserve-probe/") == []
-
-      # The dropped POST's path is /<bucket>/<key>?uploads.
-      key = upload_path |> URI.parse() |> Map.fetch!(:path) |> String.trim_leading("/#{bucket}/") |> URI.decode()
-
-      assert %{status: 200, body: %{"ListMultipartUploadsResult" => uploads}} =
-               S3.raw(bucket, :get, "", params: [uploads: "", prefix: key])
-
-      refute Map.has_key?(uploads, "Upload")
+      assert Storage.delete([], "a.txt") == :error
+      assert S3.get(bucket, "a.txt") == "new"
     end
 
-    test "Scenario: A start-up check write that never lands fails the boot" do
-      S3.serve(endpoint: S3.proxy(fn %{method: method} -> if method == "PUT", do: {:respond, 503}, else: :pass end))
+    @tag capture_log: true
+    test "Scenario: A request right after a refused write is answered", %{conn: conn} do
+      endpoint =
+        S3.proxy(fn %{method: method, path: path} ->
+          if method == "PUT" and String.ends_with?(path, "/f.txt"), do: {:respond_close, 412}, else: :pass
+        end)
 
-      assert Capabilities.check() == {:error, :unreachable}
-      assert Capabilities.get() == %{}
-      assert Capabilities.start_link() == {:error, :unreachable}
+      bucket = S3.serve(endpoint: endpoint)
+      S3.put(bucket, "e.txt", "")
+      S3.put(bucket, "a.txt", "a")
+
+      assert Storage.move([], "e.txt", "f.txt") == :error
+      assert conn |> get("/a.txt") |> response(200) == "a"
     end
   end
 
@@ -164,7 +144,6 @@ defmodule SlimServe.S3StorageTest do
     test "Scenario: A listing read before a change is not served after it", %{tmp_dir: tmp_dir} do
       bucket = S3.serve()
       S3.put(bucket, "old.txt", "o")
-      Capabilities.check()
 
       # The listing comes back, then a change lands before the fill is stored.
       test = self()
@@ -221,7 +200,6 @@ defmodule SlimServe.S3StorageTest do
     test "Scenario: After an upload, another folder lists again with no request to the bucket", %{tmp_dir: tmp_dir} do
       bucket = S3.serve()
       for key <- ~w(a/x.txt b/y.txt), do: S3.put(bucket, key, "x")
-      Capabilities.check()
       assert {:ok, [%{name: "y.txt"}]} = Storage.list(["b"])
       assert {:file, _object} = Storage.resolve(["b", "y.txt"])
 
@@ -239,7 +217,6 @@ defmodule SlimServe.S3StorageTest do
     test "Scenario: An upload asks the store again for its own folder's listing only", %{tmp_dir: tmp_dir} do
       bucket = S3.serve()
       S3.put(bucket, "a/b/f.txt", "f")
-      Capabilities.check()
       for path <- [[], ["a"], ["a", "b"]], do: assert({:ok, [_entry]} = Storage.list(path))
       ancestors = for key <- [{:list, ""}, {:list, "a/"}, {:folder, "a"}, {:folder, "a/b"}], do: {key, cached(key)}
       assert Enum.all?(ancestors, &match?({_key, {:ok, _value}}, &1))
@@ -285,7 +262,6 @@ defmodule SlimServe.S3StorageTest do
     test "Scenario: A folder emptied just before an upload into it lists again once the upload lands", %{tmp_dir: tmp_dir} do
       bucket = S3.serve()
       S3.put(bucket, "a/b/f.txt", "f")
-      Capabilities.check()
       for path <- [[], ["a"], ["a", "b"]], do: assert({:ok, [_entry]} = Storage.list(path))
 
       # The upload's last check before its PUT.
@@ -299,7 +275,6 @@ defmodule SlimServe.S3StorageTest do
     test "Scenario: A folder move makes the names under its destination resolve" do
       bucket = S3.serve()
       S3.put(bucket, "src/f.txt", "f")
-      Capabilities.check()
       assert Storage.resolve(["dst", "f.txt"]) == :error
       assert cached({:stat, "dst/f.txt"}) == {:ok, :error}
 
@@ -313,7 +288,6 @@ defmodule SlimServe.S3StorageTest do
     } do
       bucket = S3.serve()
       S3.put(bucket, "a/x.txt", "x")
-      Capabilities.check()
       assert {:ok, [_entry]} = Storage.list(["a"])
       :ok = Phoenix.PubSub.subscribe(SlimServe.PubSub, SlimServe.Root.topic("a"))
       S3.watch_callers()
@@ -333,7 +307,6 @@ defmodule SlimServe.S3StorageTest do
     } do
       bucket = S3.serve()
       S3.put(bucket, "a/x.txt", "x")
-      Capabilities.check()
       {:ok, view, _html} = live(conn, "/a")
       :ok = Phoenix.PubSub.subscribe(SlimServe.PubSub, SlimServe.Root.topic("a"))
       S3.watch_callers()
@@ -369,7 +342,6 @@ defmodule SlimServe.S3StorageTest do
 
       bucket = S3.serve(endpoint: endpoint)
       S3.put(bucket, "a/x.txt", "x")
-      Capabilities.check()
       assert {:ok, [_entry]} = Storage.list(["a"])
       metadata = Process.whereis(Metadata)
       :ok = Phoenix.PubSub.subscribe(SlimServe.PubSub, SlimServe.Root.topic("a"))
@@ -395,7 +367,6 @@ defmodule SlimServe.S3StorageTest do
     test "Scenario: An open bucket page shows a write and adds no request to the bucket", %{conn: conn, tmp_dir: tmp_dir} do
       bucket = S3.serve()
       for key <- ~w(a/x.txt a/sub/y.txt z/w.txt), do: S3.put(bucket, key, "x")
-      Capabilities.check()
       {:ok, view, _html} = live(conn, "/a")
       S3.watch_callers()
 
@@ -431,7 +402,6 @@ defmodule SlimServe.S3StorageTest do
 
       bucket = S3.serve(endpoint: endpoint)
       S3.put(bucket, "a.txt", "a")
-      Capabilities.check()
       {:ok, view, _html} = live(conn, "/")
 
       assert upload(tmp_dir, [], "n.txt") == :error
@@ -465,7 +435,6 @@ defmodule SlimServe.S3StorageTest do
         S3.serve(endpoint: S3.proxy(fn _request -> if Agent.get(failing, & &1), do: {:respond, 500}, else: :pass end))
 
       S3.put(bucket, "b.txt", "b")
-      Capabilities.check()
       {:ok, view, _html} = live(conn, "/")
 
       S3.after_request(:put, "c.txt", fn -> Agent.update(failing, fn _ -> true end) end)
@@ -488,7 +457,6 @@ defmodule SlimServe.S3StorageTest do
         S3.serve(endpoint: S3.proxy(fn _request -> if Agent.get(failing, & &1), do: {:respond, 500}, else: :pass end))
 
       S3.put(bucket, "b.txt", "b")
-      Capabilities.check()
       {:ok, view, _html} = live(conn, "/")
       S3.after_request(:put, "c.txt", fn -> Agent.update(failing, fn _ -> true end) end)
       S3.watch_callers()

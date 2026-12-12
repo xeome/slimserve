@@ -103,12 +103,9 @@ every current login out once, because older session cookies carry no login time.
 
 Browser edits never overwrite an existing name, except when two writes land at the same moment, on
 one pod or several. On local storage, an empty folder made at the same moment as a folder move or
-rename onto its name can be replaced. On S3, where the start-up check did not show that the store
-refuses to overwrite a key for the kind of write a move makes, a move checks that its target key is
-absent and then writes it, so a key written at the same moment can be overwritten. An S3 folder move
-checks the folder's new name once, so a folder with files made at the same moment under that name
-can be merged into, and a file uploaded or moved at the same moment under the target name is hidden
-by the folder.
+rename onto its name can be replaced. An S3 folder move checks the folder's new name once, so a
+folder with files made at the same moment under that name can be merged into, and a file uploaded
+or moved at the same moment under the target name is hidden by the folder.
 
 The chart puts the passwords and `auth.secretKeyBase`, and the S3 keys and cluster cookie below, in
 the `<release>-runtime` Secret. `auth.username` is a plain environment value in the Deployment.

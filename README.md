@@ -118,12 +118,9 @@ Changing the write password ends every write session. Without a fixed `SECRET_KE
 each restart.
 
 - An upload or a move onto an existing name is refused. Pages of different users run in parallel,
-  so two writes at the same moment, on one node or several, can still collide in three cases:
+  so two writes at the same moment, on one node or several, can still collide in two cases:
   - On local storage, an empty folder made at the same moment as a folder move or rename onto its
     name can be replaced. File moves and uploads use a hard link and have no such race.
-  - On S3, where the start-up check did not show that the store refuses to overwrite a key for the
-    kind of write a move makes, a move checks that its target key is absent and then writes it. So
-    a key written at the same moment can be overwritten.
   - On S3, a folder move checks the folder's new name once, so a folder with files made at the same
     moment under that name can be merged into, and a file uploaded or moved at the same moment under
     the target name is hidden by the folder.
@@ -136,7 +133,7 @@ each restart.
 
 ### Serving an S3 bucket
 
-Set `SLIMSERVE_STORAGE=s3` to serve a private bucket of any S3-compatible store, MinIO included.
+Set `SLIMSERVE_STORAGE=s3` to serve a private bucket of an S3-compatible store, MinIO included.
 
 | Variable | Default | What it does |
 | --- | --- | --- |
@@ -161,14 +158,22 @@ node. A change made in the bucket directly can take up to 10 minutes to show.
 The store must honour `If-Match` on a GET. That is how SlimServe notices an object changed in the
 bucket directly: that download or thumbnail fails once, and the next request answers the new object. A thumbnail
 with a cached picture older than a day answers that old picture once more instead of failing.
+The store must also honour `If-None-Match` on a PUT and on a CompleteMultipartUpload, and accept
+`If-Match` on a DELETE and `x-amz-copy-source-if-match` on a part copy. A store that rejects
+either of those two cannot delete or move files. On such a store, a move copies the file, then
+its delete fails. The page says "Part of that change was refused.", and both names stay. A store
+that answers `If-None-Match` with 501, such as Backblaze B2, Infomaniak or Alibaba OSS, cannot
+take uploads, new folders or moves.
 
 A key that is both an object and a prefix, such as `a` beside `a/b`, lists once, as a folder.
 The object at that key is neither listed nor served while any key is under that prefix; a GET of
 the name answers the folder.
 
-If the store lets a write overwrite an existing key, uploads and new folders are off, with a warning
-at start. A move or delete that fails part-way says so and leaves what it already did. The full
-rules are in [openspec/specs/s3-storage/spec.md](openspec/specs/s3-storage/spec.md).
+A store may accept `If-Match` on a DELETE without enforcing it, as MinIO does. So a delete reads
+the file again just before it, and a file replaced in that short window is deleted. A store may
+also accept `If-None-Match` without enforcing it. That leaves a short race: an upload, a new
+folder or a move can overwrite a file written after SlimServe checked the name. A move or delete
+that fails part-way says so and leaves what it already did. The full rules are in [openspec/specs/s3-storage/spec.md](openspec/specs/s3-storage/spec.md).
 
 ### Running several replicas
 

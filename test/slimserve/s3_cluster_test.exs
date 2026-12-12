@@ -8,7 +8,6 @@ defmodule SlimServe.S3ClusterTest do
   alias SlimServe.Cluster
   alias SlimServe.S3Fixture, as: S3
   alias SlimServe.Storage
-  alias SlimServe.Storage.S3.Capabilities
 
   @moduletag :s3
   @moduletag :tmp_dir
@@ -29,7 +28,6 @@ defmodule SlimServe.S3ClusterTest do
     {:ok, view, _html} = :erpc.call(b, S3, :hold_view, ["/", self()])
     assert hrefs(view) == ["/a.txt"]
 
-    Capabilities.check()
     assert Storage.mkdir([], "docs") == :ok
 
     await_page(view, &(hrefs(&1) == ["/docs", "/a.txt"]))
