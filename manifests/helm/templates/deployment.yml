@@ -37,10 +37,9 @@
   {{- $_ := set $anti "preferredDuringSchedulingIgnoredDuringExecution" (append (get $anti "preferredDuringSchedulingIgnoredDuringExecution" | default list) $zone) -}}
   {{- $_ := set $affinity "podAntiAffinity" $anti -}}
 {{- end -}}
-{{- $writable := ternary (list "/tmp/" "/cache/") (list "/tmp/") $s3 -}}
 {{- $cacheDir := printf "%s/" (clean (toString .Values.thumbnail.cacheDir)) -}}
-{{- if not (or (hasPrefix "/tmp/" $cacheDir) (and $s3 (hasPrefix "/cache/" $cacheDir))) -}}
-  {{- fail (printf "thumbnail.cacheDir must be under %s, the pod's writable roots; the root filesystem is read-only" (join " or " $writable)) -}}
+{{- if not (hasPrefix "/tmp/" $cacheDir) -}}
+  {{- fail "thumbnail.cacheDir must be under /tmp/; the root filesystem is read-only" -}}
 {{- end -}}
 {{- $viewerLogin := false -}}
 {{- $legacy := .Values.main | default dict -}}

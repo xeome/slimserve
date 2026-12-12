@@ -51,9 +51,10 @@ To switch from S3 to local storage, at any replica count, first scale to 0 (`--s
 switch, then set the replica count again. Otherwise the pin places new pods beside the old S3 pods,
 on nodes that may not reach the claim, and they stall. A storage switch is planned downtime.
 
-The root filesystem is read-only. The pod runs as UID and GID 1001 with no capabilities, and
-writes only to `/data`, `/cache` on S3, and an `emptyDir` on `/tmp` for upload temp files, the
-thumbnail cache and crash dumps. So `thumbnail.cacheDir` must sit under `/tmp`, or `/cache` on S3.
+The root filesystem is read-only. The pod runs as UID and GID 1001 with no capabilities, and writes
+only to `/data`, `/cache` on S3, and an `emptyDir` on `/tmp` for upload temp files, the thumbnail
+cache and crash dumps. So `thumbnail.cacheDir` must sit under `/tmp`, on S3 too: the `/cache`
+volume's size limit covers only the download cache.
 The pod uses its own ServiceAccount with no API token mounted.
 
 The chart sets no memory limit. If you set `resources.limits.main.memory`, size it for the Erlang
