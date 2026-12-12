@@ -180,8 +180,8 @@ the path, under the same content security policy, and any other client gets a pl
 
 #### Scenario: Browser and non-browser refusals do not distinguish unavailable paths
 
-- **WHEN** a client asks for a missing file, a dot-file, a thumbnail of a text file, or the login,
-  logout or dashboard paths with no login or write password set, by GET or POST
+- **WHEN** a client asks for a missing file, a dot-file, a thumbnail of a text file, or the login
+  or logout paths with no login or write password set, by GET or POST
 - **THEN** a browser gets a 404 page headed "Page not found" that links to `/`, shows the Guest
   label, offers no login or logout, and does not hold the path
 - **AND** the page carries the app's content security policy

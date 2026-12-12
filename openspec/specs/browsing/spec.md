@@ -50,7 +50,7 @@ log nothing for a name it leaves out.
 - **THEN** a GET for it answers 404
 - **AND** the root's listing does not link it
 
-#### Scenario: The listing carries the app CSP without the dashboard's nonce
+#### Scenario: The listing carries the app CSP
 
 - **WHEN** a client requests a listing
 - **THEN** its content security policy holds `base-uri 'self'` and `frame-ancestors 'self'`

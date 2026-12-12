@@ -338,15 +338,16 @@ defmodule SlimServeWeb.LoginTest do
       assert posted |> recycle() |> html() |> get("/") |> to_login?()
     end
 
-    # The dashboard's socket meets only the write check, so that check holds the login too.
-    test "Scenario: Changing the viewer password refuses the dashboard's live socket of a write session", %{conn: conn} do
-      page =
-        conn |> post("/.app/login", creds(%{"password" => "wpass"})) |> recycle() |> html() |> get("/.app/dashboard/home")
-
-      assert html_response(page, 200)
+    # The write gate checks the session on each event, so it must hold the viewer login too.
+    test "changing the viewer password stops an open write page's deletes", %{conn: conn, tmp_dir: root} do
+      writer = conn |> post("/.app/login", creds(%{"password" => "wpass"})) |> recycle()
+      {:ok, view, _html} = live(writer, "/")
+      assert has_element?(view, "#write-bar")
 
       Application.put_env(:slimserve, :login, {"user", "changed"})
-      assert {:error, {:redirect, %{to: "/.app/login" <> _}}} = live(page)
+      render_hook(view, "delete", %{"path" => "/a.txt"})
+
+      assert File.exists?(Path.join(root, "a.txt"))
     end
 
     test "Scenario: The viewer password logs in without writes", %{conn: conn} do
@@ -359,51 +360,6 @@ defmodule SlimServeWeb.LoginTest do
 
       viewer = writer |> post("/.app/login", creds()) |> recycle()
       refute write_ui?(viewer)
-    end
-  end
-
-  describe "the dashboard" do
-    setup do
-      Application.delete_env(:slimserve, :login)
-    end
-
-    test "Scenario: The dashboard answers 404 with no write password, or an empty one", %{conn: conn} do
-      assert conn |> html() |> get("/.app/dashboard") |> response(404)
-      Application.put_env(:slimserve, :write_password, "")
-      assert conn |> html() |> get("/.app/dashboard") |> response(404)
-    end
-
-    test "Scenario: The dashboard sends a browser without write rights to the login page, and answers anything else 401",
-         %{conn: conn} do
-      Application.put_env(:slimserve, :write_password, "wpass")
-
-      assert conn |> html() |> get("/.app/dashboard") |> to_login?()
-      assert conn |> get("/.app/dashboard") |> response(401)
-      Application.put_env(:slimserve, :login, {"user", "pass"})
-      assert conn |> log_in() |> html() |> get("/.app/dashboard") |> to_login?()
-    end
-
-    # The connected mount takes its session from the sent conn, so only the mount check can refuse it.
-    test "Scenario: The dashboard answers a write session, and refuses its live socket once the password changed", %{
-      conn: conn
-    } do
-      Application.put_env(:slimserve, :write_password, "wpass")
-      logged = conn |> post("/.app/login", %{"password" => "wpass"}) |> recycle()
-
-      page = logged |> html() |> get("/.app/dashboard/home")
-      assert html_response(page, 200)
-
-      Application.put_env(:slimserve, :write_password, "changed")
-      assert {:error, {:redirect, %{to: "/.app/login" <> _}}} = live(page)
-    end
-
-    test "Scenario: The dashboard carries the app's content security policy", %{conn: conn} do
-      Application.put_env(:slimserve, :write_password, "wpass")
-      logged = conn |> post("/.app/login", %{"password" => "wpass"}) |> recycle()
-
-      page = logged |> html() |> get("/.app/dashboard")
-      assert [csp] = get_resp_header(page, "content-security-policy")
-      assert csp =~ "form-action 'self'"
     end
   end
 

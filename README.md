@@ -113,8 +113,7 @@ log everyone out.
 ### Editing from the browser
 
 With `SLIMSERVE_WRITE_PASSWORD` set, whoever logs in with it at `/.app/login` can upload files,
-create folders, and rename, move and delete from the listing. They can also open the Phoenix
-dashboard at `/.app/dashboard`. With a viewer login on, the write login takes the same username.
+create folders, and rename, move and delete from the listing. With a viewer login on, the write login takes the same username.
 Changing the write password ends every write session. Without a fixed `SECRET_KEY_BASE`, so does
 each restart.
 

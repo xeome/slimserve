@@ -11,7 +11,6 @@ defmodule SlimServe.Application do
 
     # S3 has no watcher: its metadata cache carries changes between nodes.
     children = [
-      SlimServeWeb.Telemetry,
       {DNSCluster, query: Application.get_env(:slimserve, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: SlimServe.PubSub},
       SlimServe.LoginLimit,

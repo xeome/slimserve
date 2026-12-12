@@ -104,7 +104,7 @@ defmodule SlimServeWeb.BrowseTest do
       assert conn |> get(href) |> response(200) == File.read!(Application.app_dir(:slimserve, "priv/static/favicon.ico"))
     end
 
-    test "Scenario: The listing carries the app CSP without the dashboard's nonce", %{conn: conn} do
+    test "Scenario: The listing carries the app CSP", %{conn: conn} do
       [csp] = conn |> get("/") |> get_resp_header("content-security-policy")
 
       assert csp =~ "base-uri 'self'"

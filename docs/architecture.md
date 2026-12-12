@@ -8,7 +8,6 @@ SlimServe is one OTP application, `:slimserve`, with no database.
 
 | Child | Role |
 |---|---|
-| `SlimServeWeb.Telemetry` | Telemetry metrics and the periodic poller |
 | `DNSCluster` | Joins nodes found by `DNS_CLUSTER_QUERY`; ignored when unset |
 | `Phoenix.PubSub` (`SlimServe.PubSub`) | Message bus for LiveView and channels |
 | `SlimServe.LoginLimit` | Owns the public ETS table of login attempts per client (an IPv6 one by its /64), shares each attempt with the other nodes over PubSub, and sweeps it every minute |
@@ -85,9 +84,7 @@ longer update until the app restarts. Without `inotifywait` the app does not boo
 directory whose `.slimserveignore` changed updates only on its next event.
 
 The app's own URLs live under `/.app`, a path the gate never serves: `/.app/live` is the
-LiveView socket, `/.app/assets` the static files and `/.app/dashboard` LiveDashboard, whose scope is
-declared before the catch-all route. Routes compile before runtime config is read, so the dashboard
-exists in every env and `plug SlimServeWeb.Login, :write` answers 404 for it with no write password.
+LiveView socket and `/.app/assets` the static files.
 
 ## Writes
 

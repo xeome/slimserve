@@ -101,14 +101,6 @@ defmodule SlimServeWeb.Login do
   def init(opts), do: opts
 
   @impl Plug
-  def call(conn, :write) do
-    cond do
-      not write_on?() -> BrowseHTML.send_not_found(conn)
-      write?(get_session(conn)) -> conn
-      true -> refuse(conn)
-    end
-  end
-
   def call(conn, _opts), do: if(on?(), do: gate(conn), else: off(conn))
 
   defp off(%{path_info: [".app", page]} = conn) when page in ~w(login logout),
@@ -129,10 +121,6 @@ defmodule SlimServeWeb.Login do
 
   def on_mount(:default, _params, session, socket) do
     if not on?() or logged_in?(session), do: {:cont, socket}, else: to_login(socket)
-  end
-
-  def on_mount(:write, _params, session, socket) do
-    if write?(session), do: {:cont, socket}, else: to_login(socket)
   end
 
   defp to_login(socket), do: {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/.app/login")}
