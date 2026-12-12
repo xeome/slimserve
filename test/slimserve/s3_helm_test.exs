@@ -481,17 +481,13 @@ defmodule SlimServe.S3HelmTest do
       end
     end
 
-    # A chart 2 release can hold a string on these keys, but not on auth.sessionDays. The app
-    # refuses a non-number at boot, so the chart passes the string on instead of turning it into 0.
-    test "renders each number value set as the string abc as abc", %{tmp_dir: tmp_dir} do
-      keys = ~w(port s3.downloadCacheMB thumbnail.maxDimension thumbnail.maxFileSizeMB thumbnail.cacheMB upload.maxMB)
-
-      deployment = render!(tmp_dir, @s3 ++ @keys ++ ["--set-string", Enum.map_join(keys, ",", &"#{&1}=abc")])[@deployment]
-
-      for name <- ~w(PORT SLIMSERVE_DOWNLOAD_CACHE_MB SLIMSERVE_THUMB_MAX_DIM SLIMSERVE_THUMB_MAX_FILE_SIZE_MB
-                     SLIMSERVE_THUMB_CACHE_MB SLIMSERVE_UPLOAD_MAX_MB) do
-        assert {name, deployment =~ ~s(- name: #{name}\n              value: "abc"\n)} == {name, true}
-      end
+    test "refuses a number or auth.enabled set as a string, and the Go chart's main block, and names each key", %{
+      tmp_dir: tmp_dir
+    } do
+      assert refused(tmp_dir, ["--set-string", "port=8080"]) =~ ~r/schema.*\n.*\/port/s
+      assert refused(tmp_dir, ["--set-string", "auth.enabled=false"]) =~ ~r/schema.*\n.*\/auth\/enabled/s
+      assert refused(tmp_dir, ["--set", "main.auth.enabled=true"]) =~ ~r/schema.*\n.*main/s
+      assert refused(tmp_dir, ["--set", "upload.maxMB=null"]) =~ ~r/schema.*\n.*\/upload.*maxMB/s
     end
 
     test "refuses persistence.enabled=True as a string, and names the key", %{tmp_dir: tmp_dir} do
@@ -509,29 +505,15 @@ defmodule SlimServe.S3HelmTest do
       assert refused(tmp_dir, args) =~ "persistence.enabled"
     end
 
-    test "passes through what Kubernetes and the Go chart define", %{tmp_dir: tmp_dir} do
+    test "passes through what Kubernetes defines", %{tmp_dir: tmp_dir} do
       render!(tmp_dir, [
         "--set-string",
         "nodeSelector.disk=ssd,tolerations[0].key=dedicated,tolerations[0].operator=Exists,resources.limits.main.memory=1Gi",
         "--set-string",
         "service.type=NodePort,service.ports[0].name=http,service.ports[0].protocol=TCP,service.ports[0].nodePort=30080",
         "--set",
-        "service.ports[0].port=8080,main.ports[0].containerPort=8080,main.auth.enabled=false",
-        "--set-string",
-        "main.options.slimserve_log_level=info"
+        "service.ports[0].port=8080"
       ])
-    end
-
-    test "takes the string form a chart 2 release set with --set-string", %{tmp_dir: tmp_dir} do
-      docs =
-        render!(tmp_dir, [
-          "--set-string",
-          "auth.enabled=false,port=8080,upload.maxMB=100,replicas=1"
-        ])
-
-      assert docs[@deployment] =~ "  replicas: 1\n"
-
-      render!(tmp_dir, @s3 ++ ["--set-string", "replicas=1,s3.downloadCacheMB=512"])
     end
 
     test "accepts the global values a parent chart passes to its subcharts", %{tmp_dir: tmp_dir} do

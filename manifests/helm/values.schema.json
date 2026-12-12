@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "additionalProperties": false,
+  "required": ["port"],
   "properties": {
     "global": { "type": "object" },
     "image": {
@@ -19,14 +20,14 @@
         }
       }
     },
-    "port": { "type": ["integer", "string"] },
+    "port": { "type": "integer" },
     "host": { "type": "string" },
     "persistence": {
       "type": "object",
       "additionalProperties": false,
       "properties": { "enabled": { "type": ["boolean", "null"] } }
     },
-    "replicas": { "type": ["integer", "null", "string"], "minimum": 0 },
+    "replicas": { "type": ["integer", "null"], "minimum": 0 },
     "storage": {
       "type": "object",
       "additionalProperties": false,
@@ -41,8 +42,9 @@
         "region": { "type": "string" },
         "accessKeyId": { "type": ["string", "integer"] },
         "secretAccessKey": { "type": ["string", "integer"] },
-        "downloadCacheMB": { "type": ["integer", "string"], "minimum": 0 }
-      }
+        "downloadCacheMB": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["downloadCacheMB"]
     },
     "cluster": {
       "type": "object",
@@ -92,25 +94,27 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "maxDimension": { "type": ["integer", "string"] },
-        "maxFileSizeMB": { "type": ["integer", "string"] },
-        "cacheMB": { "type": ["integer", "string"] },
+        "maxDimension": { "type": "integer" },
+        "maxFileSizeMB": { "type": "integer" },
+        "cacheMB": { "type": "integer" },
         "cacheDir": { "type": "string" }
-      }
+      },
+      "required": ["maxDimension", "maxFileSizeMB", "cacheMB"]
     },
     "upload": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "maxMB": { "type": ["integer", "string"], "minimum": 1 },
+        "maxMB": { "type": "integer", "minimum": 1 },
         "types": { "type": "string" }
-      }
+      },
+      "required": ["maxMB"]
     },
     "auth": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled": { "type": ["boolean", "string"] },
+        "enabled": { "type": "boolean" },
         "username": { "type": ["string", "integer"] },
         "password": { "type": ["string", "integer"] },
         "writePassword": { "type": ["string", "integer"] },
@@ -118,7 +122,6 @@
         "sessionDays": { "type": "integer", "minimum": 1 }
       }
     },
-    "existingSecret": { "type": "string" },
-    "main": { "type": "object" }
+    "existingSecret": { "type": "string" }
   }
 }

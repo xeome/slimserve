@@ -172,7 +172,17 @@ Traffic between the pods is not encrypted, so keep the cluster network private. 
 A single replica never joins a cluster. So during its rollout, for about 20 s, a change made
 through the old pod may show late on the new one. Two replicas avoid that.
 
+## Upgrading from chart 3.0.0
+
+`port`, `s3.downloadCacheMB`, `thumbnail.maxDimension`, `thumbnail.maxFileSizeMB`,
+`thumbnail.cacheMB`, `upload.maxMB` and `replicas` now take only a number, and `auth.enabled` only a
+boolean. Chart 2 and chart 3.0.0 also took a string for them. So a release that stored one with
+`--set-string` passes it again with `--set` on the upgrade command, or the chart refuses the values
+and names the key.
+
 ## Upgrading from chart 2 to chart 3
+
+Also read [Upgrading from chart 3.0.0](#upgrading-from-chart-300), which applies to a chart 2 release too.
 
 Chart 3 needs a SlimServe image that serves `/.app/healthz`, the one it defaults to. If you set
 `image.main.tag`, raise it to that release or later.
@@ -214,30 +224,7 @@ Chart 3 needs a SlimServe image that serves `/.app/healthz`, the one it defaults
 
 ## Upgrading from the Go chart
 
-Chart 2 and later run the Elixir image. You can upgrade a Go release in place and keep its data.
-
-1. Back up the claim. Read the old values with `helm get values <release> -n <namespace> -a`. Keep
-   the release name, the Helm namespace and `resources.requests.main.storage` unchanged, and keep
-   persistence on. Do not uninstall the Go chart first.
-2. Write a new values file. You can carry over `service.type`, `service.ports`, the image pull
-   policy, resource limits, `nodeSelector`, `affinity` and `tolerations`. Choose an Elixir image,
-   not the Go tag.
-3. Replace `main.auth`, and any Secret or Go environment setting it used, with `auth.username`,
-   `auth.password` and `auth.secretKeyBase`. If the Go dashboard had a login, set
-   `auth.writePassword` to a password different from the viewer one. With a viewer login, both use
-   the same username. If only the Go dashboard was protected, set the write password alone. Supply
-   every credential again, even ones the Go chart kept in an external Secret: none carries over.
-   To keep them out of your values, put them in a Secret of your own under the key names in
-   [Login and secrets](#login-and-secrets) and set `existingSecret` to its name.
-4. `main.options`, `main.environments` and `main.ports` do not apply. Map
-   `SLIMSERVE_MAX_UPLOAD_SIZE_MB` to `upload.maxMB` and `SLIMSERVE_PORT` to `port` if you changed
-   them. The served folder is always `/data`.
-5. Upgrade in the same Helm namespace as the Go release, even `default`. Preview with
-   `--dry-run=server --hide-secret`, not an offline render, because the chart reads the live Go
-   Deployment to check its auth flags. That needs a Helm identity that can read the workload
-   namespace. Do not remove the old workload before this check.
-
-```sh
-helm upgrade <release> ./manifests/helm -n <namespace> \
-  --reset-values -f values.yaml --wait
-```
+This chart does not read a Go chart release. Upgrade it to chart 3.0.0 first, by
+[that chart's guide](https://github.com/xeome/slimserve/blob/v1.1.0/manifests/helm/README.md#upgrading-from-the-go-chart),
+then to this chart. A Go release upgraded straight to this chart is not checked, so a login that
+the Go chart had on is off unless the new values set `auth`.

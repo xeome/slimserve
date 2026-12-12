@@ -1,7 +1,3 @@
-{{- define "slimserve.num" -}}
-{{- /* A values file reads a whole number as a float, which quote renders as 1e+06. The app refuses a non-number at boot. */ -}}
-{{- if kindIs "float64" . -}}{{ int64 . }}{{- else -}}{{ . }}{{- end -}}
-{{- end -}}
 {{- $name := include "slimserve.main" . -}}
 {{- $namespace := include "slimserve.namespace" . -}}
 {{- $auth := .Values.auth -}}
@@ -42,38 +38,10 @@
   {{- fail "thumbnail.cacheDir must be under /tmp/; the root filesystem is read-only" -}}
 {{- end -}}
 {{- $viewerLogin := false -}}
-{{- $legacy := .Values.main | default dict -}}
-{{- $viewer := dig "auth" "enabled" false $legacy -}}
-{{- $writer := dig "dashboard" "enabled" false $legacy -}}
-{{- $legacyFlags := dict "SLIMSERVE_ENABLE_AUTH" false "SLIMSERVE_ENABLE_ADMIN" false -}}
-{{- $legacyEnv := get $legacy "environments" | default list -}}
-{{- range $key, $value := (get $legacy "options" | default dict) -}}
-  {{- $legacyEnv = append $legacyEnv (dict "name" (upper $key) "value" $value) -}}
-{{- end -}}
 {{- if and .Release.IsUpgrade (not (include "slimserve.persistence" .)) (lookup "v1" "PersistentVolumeClaim" $namespace (include "slimserve.claim" .)) -}}
   {{- fail "cannot disable persistence on an upgrade with an existing data claim; set persistence.enabled=true to keep it, or delete an unused claim first" -}}
 {{- end -}}
-{{- if .Release.IsUpgrade -}}
-  {{- with lookup "apps/v1" "Deployment" $namespace $name -}}
-    {{- range .spec.template.spec.containers -}}
-      {{- $legacyEnv = concat $legacyEnv (.env | default list) -}}
-    {{- end -}}
-  {{- end -}}
-{{- end -}}
-{{- range $legacyEnv -}}
-  {{- $value := toString .value -}}
-  {{- if and (hasKey $legacyFlags .name) (or .valueFrom (contains "$(" $value) (has (lower $value) (list "true" "t" "1"))) -}}
-    {{- $_ := set $legacyFlags .name true -}}
-  {{- end -}}
-{{- end -}}
-{{- $writeLogin := or (eq (toString $writer) "true") $legacyFlags.SLIMSERVE_ENABLE_ADMIN -}}
-{{- if and (or (eq (toString $viewer) "true") $legacyFlags.SLIMSERVE_ENABLE_AUTH) (not (and $auth.username (or $existing (and $auth.password $auth.secretKeyBase)))) -}}
-  {{- fail "legacy Go viewer login requires auth.username, auth.password and auth.secretKeyBase" -}}
-{{- end -}}
-{{- if and $writeLogin (not (or $existing $auth.writePassword)) -}}
-  {{- fail "legacy Go dashboard requires auth.writePassword" -}}
-{{- end -}}
-{{- if or (eq (toString $auth.enabled) "true") (eq (toString $viewer) "true") $legacyFlags.SLIMSERVE_ENABLE_AUTH $auth.username $auth.password -}}
+{{- if or (eq (toString $auth.enabled) "true") $auth.username $auth.password -}}
   {{- $viewerLogin = true -}}
   {{- if not (and $auth.username (or $existing (and $auth.password $auth.secretKeyBase))) -}}
     {{- fail "viewer login requires auth.username, auth.password and auth.secretKeyBase" -}}
@@ -159,7 +127,7 @@ spec:
             - name: SLIMSERVE_HTTPS
               value: "true"
             - name: PORT
-              value: {{ include "slimserve.num" .Values.port | quote }}
+              value: {{ int64 .Values.port | quote }}
             {{- if $s3 }}
             - name: SLIMSERVE_STORAGE
               value: s3
@@ -172,7 +140,7 @@ spec:
             - name: AWS_REGION
               value: {{ .Values.s3.region | quote }}
             - name: SLIMSERVE_DOWNLOAD_CACHE_MB
-              value: {{ include "slimserve.num" .Values.s3.downloadCacheMB | quote }}
+              value: {{ int64 .Values.s3.downloadCacheMB | quote }}
             - name: SLIMSERVE_DOWNLOAD_CACHE_DIR
               value: /cache/downloads
             {{- if not $existing }}
@@ -197,19 +165,19 @@ spec:
               value: {{ printf "%s.%s.svc.cluster.local" (include "slimserve.nodes" .) $namespace | quote }}
             {{- end }}
             - name: SLIMSERVE_THUMB_MAX_DIM
-              value: {{ include "slimserve.num" .Values.thumbnail.maxDimension | quote }}
+              value: {{ int64 .Values.thumbnail.maxDimension | quote }}
             - name: SLIMSERVE_THUMB_MAX_FILE_SIZE_MB
-              value: {{ include "slimserve.num" .Values.thumbnail.maxFileSizeMB | quote }}
+              value: {{ int64 .Values.thumbnail.maxFileSizeMB | quote }}
             - name: SLIMSERVE_THUMB_CACHE_MB
-              value: {{ include "slimserve.num" .Values.thumbnail.cacheMB | quote }}
+              value: {{ int64 .Values.thumbnail.cacheMB | quote }}
             - name: SLIMSERVE_CACHE_DIR
               value: {{ .Values.thumbnail.cacheDir | quote }}
             - name: SLIMSERVE_UPLOAD_MAX_MB
-              value: {{ include "slimserve.num" .Values.upload.maxMB | quote }}
+              value: {{ int64 .Values.upload.maxMB | quote }}
             - name: SLIMSERVE_UPLOAD_TYPES
               value: {{ .Values.upload.types | quote }}
             - name: SLIMSERVE_SESSION_DAYS
-              value: {{ include "slimserve.num" .Values.auth.sessionDays | quote }}
+              value: {{ int64 .Values.auth.sessionDays | quote }}
             {{- with $auth.username }}
             - name: SLIMSERVE_USERNAME
               value: {{ . | quote }}
@@ -221,7 +189,7 @@ spec:
             - name: ERL_CRASH_DUMP
               value: /tmp/erl_crash.dump
             {{- if $existing }}
-            {{- $required := dict "SLIMSERVE_PASSWORD" $viewerLogin "SLIMSERVE_WRITE_PASSWORD" $writeLogin "SECRET_KEY_BASE" (or $cluster $viewerLogin) "AWS_ACCESS_KEY_ID" $s3 "AWS_SECRET_ACCESS_KEY" $s3 "RELEASE_COOKIE" $cluster }}
+            {{- $required := dict "SLIMSERVE_PASSWORD" $viewerLogin "SLIMSERVE_WRITE_PASSWORD" false "SECRET_KEY_BASE" (or $cluster $viewerLogin) "AWS_ACCESS_KEY_ID" $s3 "AWS_SECRET_ACCESS_KEY" $s3 "RELEASE_COOKIE" $cluster }}
             {{- /* One entry per key, not envFrom, so a key the shape needs stops the pod when the Secret lacks it. */}}
             {{- range $credentials }}
             {{- $key := index . 0 }}
