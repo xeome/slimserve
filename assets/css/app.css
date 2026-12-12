@@ -506,8 +506,6 @@ dialog::backdrop { background: rgb(0 0 0 / .55); }
   .surface:popover-open, dialog.surface[open], .tree .tree { animation: appear .2s cubic-bezier(.2,.8,.2,1); }
   dialog[open]::backdrop { animation: fade .2s cubic-bezier(.2,.8,.2,1); }
   .node button.chev[aria-expanded] { transition: transform .2s cubic-bezier(.2,.8,.2,1); }
-  .list-wrap { transition: opacity .2s cubic-bezier(.2,.8,.2,1); }
-  .opening .list-wrap { opacity: .4; transition: none; }
 }
 @keyframes inspect { from { opacity: 0; transform: translateX(16px); } }
 @keyframes leave { to { opacity: 0; transform: translateX(16px); } }

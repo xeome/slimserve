@@ -63,6 +63,11 @@ defmodule SlimServeWeb.ListingWriteTest do
     end)
   end
 
+  defp open_sub(view) do
+    view |> element("#tree a[href='/sub']") |> render_click()
+    assert_patch(view, "/sub")
+  end
+
   defp rename(view, from, to), do: render_hook(view, "rename", %{"path" => "/" <> from, "to" => to})
   defp remove(view, path), do: render_hook(view, "delete", %{"path" => "/" <> path})
 
@@ -103,7 +108,7 @@ defmodule SlimServeWeb.ListingWriteTest do
       root: root
     } do
       {:ok, view, _html} = live(writer, "/")
-      render_hook(view, "open", %{"path" => "/sub"})
+      open_sub(view)
 
       view |> element("#mkdir-form") |> render_submit(%{"name" => "new"})
       upload(view, "u.txt", "u")
@@ -122,7 +127,7 @@ defmodule SlimServeWeb.ListingWriteTest do
       input = file_input(view, "#upload-form", :files, [%{name: "u.txt", content: "u", type: "text/plain"}])
       render_upload(input, "u.txt")
 
-      render_hook(view, "open", %{"path" => "/sub"})
+      open_sub(view)
       view |> element("#upload-form") |> render_submit()
 
       refute File.exists?(Path.join(root, "u.txt"))
@@ -137,7 +142,7 @@ defmodule SlimServeWeb.ListingWriteTest do
       File.write!(Path.join(root, "x.txt"), "root")
       File.write!(Path.join(root, "sub/x.txt"), "sub")
       {:ok, view, _html} = live(writer, "/")
-      render_hook(view, "open", %{"path" => "/sub"})
+      open_sub(view)
 
       remove(view, "x.txt")
       refute File.exists?(Path.join(root, "x.txt"))
@@ -151,7 +156,7 @@ defmodule SlimServeWeb.ListingWriteTest do
       File.write!(Path.join(root, "x.txt"), "root")
       File.write!(Path.join(root, "sub/x.txt"), "sub")
       {:ok, view, _html} = live(writer, "/")
-      render_hook(view, "open", %{"path" => "/sub"})
+      open_sub(view)
 
       rename(view, "x.txt", "moved.txt")
       assert File.read!(Path.join(root, "moved.txt")) == "root"

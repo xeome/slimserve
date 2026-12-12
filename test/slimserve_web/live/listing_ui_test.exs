@@ -53,6 +53,11 @@ defmodule SlimServeWeb.ListingUITest do
 
   defp filter(view, text), do: view |> element("#filter-form") |> render_change(%{"filter" => text})
 
+  defp open(view, path) do
+    view |> element("#tree a[href='#{path}']") |> render_click()
+    assert_patch(view, path)
+  end
+
   defp selected(view),
     do: view |> doc() |> LazyHTML.query("#entries tr[aria-selected=true]") |> LazyHTML.attribute("data-name")
 
@@ -124,8 +129,7 @@ defmodule SlimServeWeb.ListingUITest do
       await_page(view, &("new.txt" in names(&1)))
       assert {"z/y", "1", false, false} in tree(view)
 
-      render_hook(view, "open", %{"path" => "/sub"})
-      assert_reply(view, %{ok: true})
+      open(view, "/sub")
       assert {"z/y", "1", false, false} in tree(view)
     end
 
@@ -165,8 +169,7 @@ defmodule SlimServeWeb.ListingUITest do
       dirs = fn -> Enum.sort(for "dir:" <> dir <- Registry.keys(SlimServe.PubSub, view.pid), do: dir) end
       assert dirs.() == ["", "sub", "z", "z/y", "z/y/x"]
 
-      render_hook(view, "open", %{"path" => "/sub"})
-      assert_reply(view, %{ok: true})
+      open(view, "/sub")
       assert dirs.() == ["", "sub", "z"]
     end
 
@@ -180,8 +183,7 @@ defmodule SlimServeWeb.ListingUITest do
       dirs = fn -> Enum.sort(for "dir:" <> dir <- Registry.keys(SlimServe.PubSub, view.pid), do: dir) end
       view |> element("#tree .node[data-path='z/y'] button.chev") |> render_click()
 
-      render_hook(view, "open", %{"path" => "/sub"})
-      assert_reply(view, %{ok: true})
+      open(view, "/sub")
       assert dirs.() == ["", "sub", "z", "z/q", "z/y", "z/y/x"]
       assert has_element?(view, "#tree .node[data-path='z'] button.chev[aria-expanded=true]")
       assert has_element?(view, "#tree .node[data-path='z/y/x']")
@@ -473,76 +475,91 @@ defmodule SlimServeWeb.ListingUITest do
   end
 
   describe "in-page navigation" do
-    # The browser probe covers the history it keeps.
-    defp open(view, path) do
-      render_hook(view, "open", %{"path" => path})
-      view
-    end
-
     test "Scenario: A guest opens a subfolder: the list, crumbs, tree, title and selection follow, and its changes show",
          %{
            reader: reader,
            root: root
          } do
       File.write!(Path.join(root, "a.txt"), "a")
-      File.write!(Path.join(root, "sub/x.txt"), "x")
+      # sub has an a.txt too, so a selection that outlived the open would still show.
+      for name <- ~w(a.txt x.txt), do: File.write!(Path.join(root, "sub/" <> name), name)
       File.mkdir_p!(Path.join(root, "sub/deep"))
       {:ok, view, _html} = live(reader, "/")
 
       select(view, "a.txt")
-      filter(view, "a")
-      open(view, "/sub")
+      filter(view, "s")
+      view |> element("#entries tr[data-name='sub'] .name a") |> render_click()
 
-      assert_reply(view, %{ok: true})
-      assert names(view) == ["deep", "x.txt"]
+      assert_patch(view, "/sub")
+      assert names(view) == ["deep", "a.txt", "x.txt"]
       assert view |> doc() |> LazyHTML.query("#crumbs a") |> LazyHTML.attribute("href") == ["/", "/sub"]
-      assert tree(view) == [{"sub", "2", true, true}, {"sub/deep", "0", false, false}]
+      assert tree(view) == [{"sub", "3", true, true}, {"sub/deep", "0", false, false}]
       assert selected(view) == []
       refute has_element?(view, "#inspector")
       assert page_title(view) == "/sub"
       assert has_element?(view, "#listing[data-path='/sub']")
 
       File.write!(Path.join(root, "sub/y.txt"), "y")
-      await_page(view, &(names(&1) == ["deep", "x.txt", "y.txt"]))
+      await_page(view, &(names(&1) == ["deep", "a.txt", "x.txt", "y.txt"]))
     end
 
-    test "Scenario: Opening a file, a missing, hidden or ignored folder, a .. path or an encoded trick is refused, the page unchanged",
-         %{
-           reader: reader,
-           root: root
-         } do
+    test "Scenario: A folder link to /a/.hidden lands on /a", %{reader: reader, root: root} do
       File.write!(Path.join(root, "a.txt"), "a")
-      File.mkdir_p!(Path.join(root, ".hidden"))
+      File.mkdir_p!(Path.join(root, "a/.hidden"))
       File.mkdir_p!(Path.join(root, "ign"))
       File.write!(Path.join(root, ".slimserveignore"), "ign\n")
+
+      # A plain .. never reaches the page: the
+      # URL is normalised first.
+      for {from, path, lands} <- [
+            {"/", "/a/.hidden", "/a"},
+            {"/", "/a/nope", "/a"},
+            {"/", "/a/%2E%2E", "/a"},
+            {"/a", "/a.txt", "/"},
+            {"/a", "/ign", "/"},
+            {"/a", "/a%2F..%2Fign", "/"},
+            {"/a", "/%zz", "/"}
+          ] do
+        {:ok, view, _html} = live(reader, from)
+        assert {^path, {:error, {:redirect, %{to: ^lands}}}} = {path, render_patch(view, path)}
+      end
+    end
+
+    test "a folder deleted since the page listed it lands on the folder above", %{reader: reader, root: root} do
       File.mkdir_p!(Path.join(root, "sub/inner"))
-      {:ok, view, _html} = live(reader, "/sub")
-      select(view, "inner")
-      before = render(view)
-
-      for path <- ~w(/a.txt /nope /.hidden /ign /sub/.. /sub/../ign /sub/%2E%2E /sub%2F..%2Fign /%zz) do
-        open(view, path)
-        assert_reply(view, %{ok: false})
-        assert render(view) == before, "#{path} changed the page"
-      end
-    end
-
-    test "Scenario: Opening a path that is not a string is refused, and the page lives on", %{reader: reader} do
       {:ok, view, _html} = live(reader, "/")
-      # So a crash of the page fails the assertions below instead of killing the test.
-      Process.flag(:trap_exit, true)
+      File.rm_rf!(Path.join(root, "sub/inner"))
 
-      try do
-        open(view, 1)
-      catch
-        :exit, _reason -> :crashed
-      end
-
-      assert_reply(view, %{ok: false})
-      assert has_element?(view, "#listing[data-path='/']")
+      assert {:error, {:redirect, %{to: "/sub"}}} = render_patch(view, "/sub/inner")
     end
 
-    test "Scenario: Opening a folder that resolves but cannot be listed is refused, the page unchanged", %{
+    test "a patch to the open folder keeps the selection", %{reader: reader, root: root} do
+      File.write!(Path.join(root, "sub/x.txt"), "x")
+      {:ok, view, _html} = live(reader, "/sub")
+      select(view, "x.txt")
+
+      view |> element("#crumbs a[href='/sub']") |> render_click()
+      assert_patch(view, "/sub")
+      open(view, "/sub")
+
+      assert selected(view) == ["x.txt"]
+      assert has_element?(view, "#inspector[data-name='x.txt']")
+    end
+
+    test "a folder's row and its Open button patch, and a file's row is a plain link", %{reader: reader, root: root} do
+      File.write!(Path.join(root, "a.txt"), "a")
+      {:ok, view, _html} = live(reader, "/")
+
+      assert has_element?(view, "#entries .name a[href='/sub'][data-phx-link=patch]")
+      assert has_element?(view, "#entries .name a[href='/a.txt']")
+      refute has_element?(view, "a[href='/a.txt'][data-phx-link]")
+
+      select(view, "sub")
+      view |> element("#inspector a.btn[href='/sub']") |> render_click()
+      assert_patch(view, "/sub")
+    end
+
+    test "Scenario: A folder that resolves but cannot be listed shows with an empty list", %{
       reader: reader,
       root: root
     } do
@@ -551,12 +568,10 @@ defmodule SlimServeWeb.ListingUITest do
       {:ok, view, _html} = live(reader, "/")
       File.chmod!(locked, 0o311)
       on_exit(fn -> File.chmod(locked, 0o755) end)
-      before = render(view)
 
-      open(view, "/locked")
-
-      assert_reply(view, %{ok: false})
-      assert render(view) == before
+      assert is_binary(render_patch(view, "/locked"))
+      assert has_element?(view, "#listing[data-path='/locked']")
+      assert names(view) == []
     end
 
     test "Scenario: After opening a subfolder, a change in the folder it left no longer relists the page", %{

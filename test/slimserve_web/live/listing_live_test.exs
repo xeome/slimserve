@@ -5,6 +5,8 @@ defmodule SlimServeWeb.ListingLiveTest do
   import Phoenix.LiveViewTest
   import SlimServeWeb.ListingHelpers
 
+  alias SlimServe.S3Fixture, as: S3
+  alias SlimServe.Storage.S3.Metadata
   alias Vix.Vips.Image
 
   @moduletag :tmp_dir
@@ -25,15 +27,6 @@ defmodule SlimServeWeb.ListingLiveTest do
   end
 
   describe "Listing" do
-    # A tab opened before the view toggle shipped reconnects with a session that has no "view".
-    test "Scenario: A tab left open from before the view switch reconnects to the list view", %{conn: conn} do
-      {:ok, view, _html} = live_isolated(conn, SlimServeWeb.ListingLive, session: %{"segments" => ["sub"]})
-
-      assert has_element?(view, "#listing[data-view=list]")
-      assert has_element?(view, "#view-list[aria-current]")
-      refute has_element?(view, "#view-grid[aria-current]")
-    end
-
     # The grid and list views share this markup and differ only in CSS.
     test "Scenario: A mixed folder shows each entry's thumbnail or kind icon, its size and its modified time", %{
       conn: conn,
@@ -119,6 +112,16 @@ defmodule SlimServeWeb.ListingLiveTest do
       assert_redirect(view, "/")
     end
 
+    test "a page that connects after its folder was removed loads the nearest folder left", %{conn: conn, root: root} do
+      File.mkdir_p!(Path.join(root, "a/b"))
+      conn = get(conn, "/a/b")
+      assert html_response(conn, 200)
+
+      File.rm_rf!(Path.join(root, "a/b"))
+
+      assert {:error, {:redirect, %{to: "/a"}}} = live(conn)
+    end
+
     test "Scenario: A directory reached through a symlink shows a file added to its target", %{conn: conn, root: root} do
       File.ln_s!("sub", Path.join(root, "link"))
       {:ok, view, _html} = live(conn, "/link")
@@ -137,6 +140,32 @@ defmodule SlimServeWeb.ListingLiveTest do
       File.rm_rf!(Path.join(root, "a"))
 
       assert_redirect(view, "/")
+    end
+  end
+
+  describe "an S3 folder opened while the store fails" do
+    @describetag :s3
+
+    test "Scenario: An open bucket page lists a folder it could not read again once the store recovers", %{conn: conn} do
+      failing = start_supervised!({Agent, fn -> false end})
+
+      bucket =
+        S3.serve(endpoint: S3.proxy(fn _request -> if Agent.get(failing, & &1), do: {:respond, 500}, else: :pass end))
+
+      S3.put(bucket, "p/x.txt", "x")
+      {:ok, view, _html} = live(conn, "/")
+
+      # Opening /p has to reach the store.
+      stop_supervised!(Metadata)
+      start_supervised!(Metadata)
+      Agent.update(failing, fn _ -> true end)
+
+      assert is_binary(render_patch(view, "/p"))
+      assert has_element?(view, "#listing[data-path='/p']")
+      assert hrefs(view) == []
+
+      Agent.update(failing, fn _ -> false end)
+      await_page(view, &(hrefs(&1) == ["/p/x.txt"]))
     end
   end
 end

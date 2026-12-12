@@ -86,14 +86,14 @@ defmodule SlimServeWeb.ListingLive.Tree do
               <.icon name="hero-chevron-down" class="size-3" />
             </button>
             <span :if={!Map.has_key?(@tree, path) and !f.dirs?} class="chev"></span>
-            <a href={ListingLive.href(path)} data-open aria-current={path == @current && "page"}>
+            <.link patch={ListingLive.href(path)} aria-current={path == @current && "page"}>
               <.icon
                 name={if(Map.has_key?(@tree, path), do: "hero-folder-open", else: "hero-folder")}
                 class="size-4 fi"
               />
               <span class="nm">{f.name}</span>
               <span class="ct">{f.count}</span>
-            </a>
+            </.link>
           <% else %>
             <span :if={!Map.has_key?(@tree, path) and !f.dirs?} class="chev"></span>
             <button

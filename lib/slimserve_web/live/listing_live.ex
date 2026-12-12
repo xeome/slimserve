@@ -9,22 +9,22 @@ defmodule SlimServeWeb.ListingLive do
   alias SlimServeWeb.ListingLive.Tree
   alias SlimServeWeb.Login
 
-  @reads ~w(select deselect filter open tree_expand)
+  @reads ~w(select deselect filter tree_expand)
 
   # the old S3 poll's period.
   @retry_cap_ms 30_000
 
-  # A tab opened before the view toggle shipped reconnects with a session that has no "view".
+  # The handle_params that follows every mount opens the folder, so a reconnect onto a
+  # folder deleted meanwhile lands on the nearest one.
   @impl true
-  def mount(_params, %{"segments" => segments} = session, socket) do
-    view = Map.get(session, "view", "list")
+  def mount(_params, session, socket) do
     write? = Login.write?(session)
 
     {:ok,
      socket
      |> assign(
-       segments: segments,
-       view: view,
+       segments: nil,
+       view: session["view"],
        rail: session["rail"],
        changed: [],
        relist: nil,
@@ -32,9 +32,7 @@ defmodule SlimServeWeb.ListingLive do
        tree: %{},
        expanded: [],
        watch: %{},
-       topics: [],
-       page_title: "/" <> Enum.join(segments, "/"),
-       crumbs: crumbs(segments)
+       topics: []
      )
      |> assign(raw: nil, entries_hash: nil, filter: "", filter_form: to_form(%{"filter" => ""}), selected: nil)
      |> assign(
@@ -53,14 +51,31 @@ defmodule SlimServeWeb.ListingLive do
        move_form: to_form(%{})
      )
      |> attach_hook(:write_gate, :handle_event, &write_gate(&1, &2, &3, session))
-     |> allow_files(write?)
-     |> mount_listing()}
+     |> allow_files(write?)}
   end
 
-  defp mount_listing(socket) do
-    case list(socket, socket.assigns.segments) do
-      {socket, {:ok, raw}} -> put_raw(socket, raw)
-      {socket, _refused} -> put_raw(socket, [])
+  @impl true
+  def handle_params(%{"path" => segments}, _uri, %{assigns: %{segments: segments}} = socket), do: {:noreply, socket}
+
+  def handle_params(%{"path" => segments}, _uri, socket) do
+    # An outage is not an empty folder: the relist lists it again, with the folders already waiting for one.
+    unread = [segments | socket.assigns.changed]
+
+    case list(socket, segments) do
+      {socket, {:ok, raw}} ->
+        {:noreply, open(socket, segments, raw)}
+
+      {socket, {:error, _reason}} ->
+        {:noreply, socket |> open(segments, []) |> retry(unread)}
+
+      {socket, :error} ->
+        case nearest_dir(segments) do
+          # A patch from the server while the user's own is pending leaves the
+          # address on one folder and the list on another.
+          ancestor when is_list(ancestor) and ancestor != segments -> {:noreply, redirect(socket, to: href(ancestor))}
+          ^segments -> {:noreply, open(socket, segments, [])}
+          {:error, _reason} -> {:noreply, socket |> open(segments, []) |> retry(unread)}
+        end
     end
   end
 
@@ -91,20 +106,6 @@ defmodule SlimServeWeb.ListingLive do
       entry -> {:noreply, select(socket, inspected(socket, entry))}
     end
   end
-
-  # A folder link's hook asks for the folder, and history follows only on {ok: true}. A refusal
-  # makes the client load the URL, so BrowseController answers it as it always has.
-  def handle_event("open", %{"path" => path}, socket) when is_binary(path) do
-    with {:ok, segments} <- folder(path),
-         {socket, {:ok, raw}} <- list(socket, segments) do
-      {:reply, %{ok: true}, open(socket, segments, raw)}
-    else
-      {socket, _refused} -> {:reply, %{ok: false}, watch(socket)}
-      _refused -> {:reply, %{ok: false}, socket}
-    end
-  end
-
-  def handle_event("open", _params, socket), do: {:reply, %{ok: false}, socket}
 
   def handle_event("tree_expand", %{"path" => path}, socket) when is_binary(path) do
     with {:ok, segments} <- folder(path),
@@ -557,17 +558,16 @@ defmodule SlimServeWeb.ListingLive do
         </section>
       </:sidebar>
 
-      <%!-- data-path is the folder this process lists; the hook compares it to the URL after a reconnect. --%>
       <div id="listing" data-view={@view} data-path={href(@segments)} phx-hook=".Listing">
         <header class="ph">
           <h1 class="sr-only">{List.last(@segments) || "Files"}</h1>
           <nav id="crumbs" class="crumbs" aria-label="Folder path">
-            <a href={~p"/"} data-open aria-current={@segments == [] && "page"}>
+            <.link patch={~p"/"} aria-current={@segments == [] && "page"}>
               <.icon name="hero-home" class="size-3" /> Root
-            </a>
+            </.link>
             <span :for={{name, path} <- @crumbs} class="crumb">
               <.icon name="hero-chevron-right" class="size-3" />
-              <a href={path} data-open aria-current={path == href(@segments) && "page"}>{name}</a>
+              <.link patch={path} aria-current={path == href(@segments) && "page"}>{name}</.link>
             </span>
           </nav>
           <span class="meta">{@meta}</span>
@@ -739,14 +739,15 @@ defmodule SlimServeWeb.ListingLive do
                   phx-click={JS.push("select", value: %{name: entry.name})}
                 >
                   <td class="name">
-                    <a href={entry.href} data-open={entry.dir?}>
+                    <.link :if={entry.dir?} patch={entry.href}>
+                      <.icon name="hero-folder" class="size-4 kind dir" />
+                      <span class="sr-only">Folder</span>
+                      <span class="label">{entry.name}</span>
+                    </.link>
+                    <a :if={!entry.dir?} href={entry.href}>
                       <img :if={entry.thumb} class="thumb" src={entry.thumb} alt="" loading="lazy" />
-                      <.icon
-                        :if={!entry.thumb}
-                        name={if(entry.dir?, do: "hero-folder", else: "hero-document")}
-                        class={["size-4 kind", entry.dir? && "dir"]}
-                      />
-                      <span class="sr-only">{if(entry.dir?, do: "Folder", else: "File")}</span>
+                      <.icon :if={!entry.thumb} name="hero-document" class="size-4 kind" />
+                      <span class="sr-only">File</span>
                       <span class="label">{entry.name}</span>
                     </a>
                   </td>
@@ -863,9 +864,9 @@ defmodule SlimServeWeb.ListingLive do
               >
                 <.icon name="hero-arrow-down-tray" class="size-4" /> Download
               </a>
-              <a :if={@selected.dir?} class="btn primary" href={@selected.href} data-open>
+              <.link :if={@selected.dir?} class="btn primary" patch={@selected.href}>
                 <.icon name="hero-folder-open" class="size-4" /> Open
-              </a>
+              </.link>
               <button type="button" class="btn" data-act="copy" data-href={@selected.href}>
                 <.icon name="hero-link" class="size-4" /> Copy link
               </button>
@@ -944,16 +945,6 @@ defmodule SlimServeWeb.ListingLive do
         const $ = id => document.getElementById(id)
         // A write names its entry from the folder shown when the user acted, so one queued behind an open keeps it.
         const here = name => `${$("listing").dataset.path.replace(/\/$/, "")}/${encodeURIComponent(name)}`
-        const decode = p => { try { return decodeURIComponent(p) } catch { return p } }
-        const ours = e => e.state?.slimserve === true || decode(location.pathname) !== decode($("listing")?.dataset.path ?? "")
-        // Added when the bundle loads, before LiveSocket.connect adds its own. Listeners on window run in the
-        // order they were added, so this one stops LiveView's, which would load the URL as a new LiveView.
-        let onPop = null
-        window.addEventListener("popstate", e => {
-          if (!onPop || !ours(e)) return
-          e.stopImmediatePropagation()
-          onPop()
-        })
 
         export default {
           mounted() {
@@ -971,33 +962,6 @@ defmodule SlimServeWeb.ListingLive do
             const act = (kind, name) =>
               (kind === "rename" ? this.pushEvent("select", {name}).then(focusRename) : this.pushEvent("move_open", {path: here(name)}))
                 .catch(() => {})
-
-            // Through js() so the open's own patch keeps it.
-            let opening = 0
-            const open = path => {
-              opening++
-              this.js().addClass(this.el, "opening")
-              return this.pushEvent("open", {path}).then(r => r?.ok === true, () => false)
-                .finally(() => { if (--opening === 0) this.js().removeClass(this.el, "opening") })
-            }
-            this.onClick = e => {
-              const a = e.target.closest?.("a[data-open]")
-              if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
-              e.preventDefault()
-              // Before LiveView's window listener, so the row's own select never fires.
-              e.stopPropagation()
-              // A double-click's second click is ignored even after the first open replied: it would open whatever folder is now under the pointer.
-              if (e.detail > 1) return
-              // Read now: the open's patch can reuse this <a> for another folder and change its href.
-              const href = a.href
-              const path = new URL(href).pathname
-              // A breadcrumb's href escapes ( ) ! ' * where a typed URL may not.
-              if (decode(path) === decode(this.el.dataset.path)) return
-              // A reply after this view is destroyed never navigates: LiveView 1.2.15's View.wrapPush runs no reply callback then, so this promise never settles.
-              open(path).then(ok => ok ? history.pushState({slimserve: true}, "", href) : location.assign(href))
-            }
-            document.addEventListener("click", this.onClick)
-            onPop = () => open(location.pathname).then(ok => ok || location.reload())
 
             const copy = href => {
               const url = new URL(href, window.location.origin).href
@@ -1138,17 +1102,8 @@ defmodule SlimServeWeb.ListingLive do
               }
             }
             window.addEventListener("keydown", this.onKey)
-            this.sync()
-          },
-          // A reconnect mounts the session's folder, which an in-page open may have left.
-          reconnected() { this.sync() },
-          sync() {
-            if (decode(this.el.dataset.path) === decode(location.pathname)) return
-            this.pushEvent("open", {path: location.pathname}).then(r => r?.ok === true || location.reload(), () => {})
           },
           destroyed() {
-            document.removeEventListener("click", this.onClick)
-            onPop = null
             document.removeEventListener("toggle", this.onToggle, true)
             document.removeEventListener("pointerdown", this.onDown)
             document.removeEventListener("pointerup", this.onUp)

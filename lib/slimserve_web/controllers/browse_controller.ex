@@ -1,7 +1,9 @@
 defmodule SlimServeWeb.BrowseController do
-  use SlimServeWeb, :controller
+  @moduledoc false
+  @behaviour Plug
 
-  import Phoenix.LiveView.Controller, only: [live_render: 3]
+  import Phoenix.Controller, only: [redirect: 2]
+  import Plug.Conn
 
   alias SlimServe.RenderQueue
   alias SlimServe.Storage
@@ -11,16 +13,35 @@ defmodule SlimServeWeb.BrowseController do
   alias SlimServeWeb.BrowseHTML
   alias SlimServeWeb.ListingLive
 
+  @impl Plug
+  def init(opts), do: opts
+
+  @impl Plug
+  def call(conn, _opts) do
+    case show(conn, conn.params) do
+      %{state: :unset} = folder -> folder
+      answered -> halt(answered)
+    end
+  end
+
+  # The rail cookie is written by the sidebar's hook; read here so the first
+  # paint already has the rail right.
+  def session(conn) do
+    view = if conn.cookies["slimserve-view"] == "grid", do: "grid", else: "list"
+    rail = if conn.cookies["slimserve-rail"] in ~w(rail open), do: conn.cookies["slimserve-rail"]
+    %{"view" => view, "rail" => rail}
+  end
+
   # A thumbnail goes through the same gate as a download, so a hidden image has none either.
   # Its cache key is ThumbCache.key/3, which is also the listing's ?v=.
-  def show(conn, %{"path" => segments, "thumb" => "1"}) do
+  defp show(conn, %{"path" => segments, "thumb" => "1"}) do
     thumb(conn, Storage.resolve(segments), Application.fetch_env!(:slimserve, :thumb_max_dim))
   end
 
-  def show(conn, %{"path" => segments}) do
+  defp show(conn, %{"path" => segments}) do
     case Storage.resolve(segments) do
       {:dir, _dir} ->
-        listing(conn, segments)
+        folder(conn, segments, conn.params["view"])
 
       # A file removed between resolve and stat is missing like any other.
       {:file, file} when is_binary(file) ->
@@ -73,20 +94,13 @@ defmodule SlimServeWeb.BrowseController do
   defp thumb(conn, {:error, _reason}, _max_dim), do: send_resp(conn, 502, "Bad Gateway")
   defp thumb(conn, _missing, _max_dim), do: BrowseHTML.send_not_found(conn)
 
-  defp listing(conn, segments) do
-    case conn.params do
-      %{"view" => view} when view in ~w(grid list) ->
-        conn
-        |> put_resp_cookie("slimserve-view", view, max_age: 31_536_000, same_site: "Lax", http_only: true)
-        |> redirect(to: ListingLive.href(segments))
-
-      _ ->
-        view = if conn.cookies["slimserve-view"] == "grid", do: "grid", else: "list"
-        # Written by the sidebar's hook; read here so the first paint already has the rail right.
-        rail = if conn.cookies["slimserve-rail"] in ~w(rail open), do: conn.cookies["slimserve-rail"]
-        live_render(conn, ListingLive, session: %{"segments" => segments, "view" => view, "rail" => rail})
-    end
+  defp folder(conn, segments, view) when view in ~w(grid list) do
+    conn
+    |> put_resp_cookie("slimserve-view", view, max_age: 31_536_000, same_site: "Lax", http_only: true)
+    |> redirect(to: ListingLive.href(segments))
   end
+
+  defp folder(conn, _segments, _view), do: conn
 
   # The path comes only from Storage.resolve. The type comes from the requested name: a link named x.txt is
   # text, whatever it points to. Every type is served with nosniff and the app CSP.

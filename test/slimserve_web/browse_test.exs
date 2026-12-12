@@ -104,6 +104,13 @@ defmodule SlimServeWeb.BrowseTest do
       assert conn |> get(href) |> response(200) == File.read!(Application.app_dir(:slimserve, "priv/static/favicon.ico"))
     end
 
+    test "a HEAD for a folder answers 200 as HTML", %{conn: conn} do
+      conn = head(conn, "/sub")
+
+      assert response(conn, 200) == ""
+      assert response_content_type(conn, :html)
+    end
+
     test "Scenario: The listing carries the app CSP", %{conn: conn} do
       [csp] = conn |> get("/") |> get_resp_header("content-security-policy")
 

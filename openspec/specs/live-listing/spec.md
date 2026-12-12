@@ -30,7 +30,7 @@ from its directory, applying the dot-file and ignore rules.
 #### Scenario: A viewed directory that is removed sends the browser to its parent
 
 - **WHEN** a browser shows `/sub` and `sub` is removed
-- **THEN** the browser navigates to `/` within a second
+- **THEN** the browser loads `/` within a second
 
 #### Scenario: A directory reached through a symlink shows a file added to its target
 
@@ -40,7 +40,7 @@ from its directory, applying the dot-file and ignore rules.
 #### Scenario: A viewed directory whose parent is removed sends the browser to the nearest directory left
 
 - **WHEN** a browser shows `/a/b` and `a` is removed
-- **THEN** the browser navigates to `/` within a second
+- **THEN** the browser loads `/` within a second, and shows no row of `/a/b`
 
 #### Scenario: A file that sorts first leaves each existing row on its own entry
 

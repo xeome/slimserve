@@ -93,11 +93,6 @@ JavaScript. Any other value SHALL be ignored.
 - **THEN** both render the list view
 - **AND** the second sets no view cookie
 
-#### Scenario: A tab left open from before the view switch reconnects to the list view
-
-- **WHEN** a tab opened before the List/Grid switch existed reconnects to the server
-- **THEN** it shows the list view, with List marked current and Grid not
-
 #### Scenario: A mixed folder shows each entry's thumbnail or kind icon, its size and its modified time
 
 - **WHEN** a folder holds a subfolder, a text file and a PNG image
@@ -205,33 +200,31 @@ sidebar SHALL be a drawer.
 
 ### Requirement: In-page navigation
 
-A listing page SHALL open another visible folder without a reload, and SHALL refuse a path that
-is not a visible, listable folder and leave the page unchanged.
+A folder link on a listing page SHALL show that folder and its address without a reload. A link
+to a path that names no visible folder SHALL load the nearest visible folder above it, with no
+history entry for that path. When the open folder is deleted, the page SHALL load the nearest
+folder left, and Back then answers "not found". A folder that cannot be listed SHALL show with
+an empty list.
 
 #### Scenario: A guest opens a subfolder: the list, crumbs, tree, title and selection follow, and its changes show
 
-- **WHEN** a guest with a selection and a filter opens a subfolder in the page
-- **THEN** the list, crumbs, tree, page title and path follow the subfolder, and the selection
-  and inspector clear
-- **AND** a file added to the subfolder then shows
+- **WHEN** a guest on `/` with `a.txt` selected and a name filter set follows the link of the
+  folder `sub`
+- **THEN** the list, crumbs, tree, page title and address follow `/sub`, and the selection, the
+  inspector and the filter clear
+- **AND** a file added to `sub` then shows
 
-#### Scenario: Opening a file, a missing, hidden or ignored folder, a .. path or an encoded trick is refused, the page unchanged
+#### Scenario: A folder link to /a/.hidden lands on /a
 
-- **WHEN** a page asks to open a file, a missing path, a dot-folder, an ignored folder, a `..`
-  path, an encoded `..` or slash, or an invalid escape
-- **THEN** the request is refused and the page is unchanged
+- **WHEN** a page on `/` follows a folder link to `/a/.hidden`
+- **THEN** the page loads `/a`
 
-#### Scenario: Opening a path that is not a string is refused, and the page lives on
+#### Scenario: A folder that resolves but cannot be listed shows with an empty list
 
-- **WHEN** a page asks to open a path that is a number
-- **THEN** the request is refused and the page still shows its folder
-
-#### Scenario: Opening a folder that resolves but cannot be listed is refused, the page unchanged
-
-- **WHEN** a page asks to open a folder the server may enter but not read
-- **THEN** the request is refused and the page is unchanged
+- **WHEN** a page on `/` follows the link of `locked`, a folder the server may enter but not read
+- **THEN** the page shows `/locked` with an empty list
 
 #### Scenario: After opening a subfolder, a change in the folder it left no longer relists the page
 
-- **WHEN** a page opens a subfolder, and then the folder it left changes
+- **WHEN** a page on `/` opens `/sub`, and then a file is written into the root
 - **THEN** the page does not list again

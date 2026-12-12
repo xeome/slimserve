@@ -338,8 +338,8 @@ while the store fails.
 
 #### Scenario: A delete of the open bucket folder sends the page to the nearest folder
 
-- **WHEN** a page shows a bucket folder and the folder is deleted
-- **THEN** the page navigates to `/`
+- **WHEN** a page shows the bucket folder `/p` and `p` is deleted
+- **THEN** the page loads `/`, and shows no row of `/p`
 
 #### Scenario: A store error while finding the nearest folder keeps the rows
 

@@ -22,7 +22,11 @@ defmodule SlimServeWeb.Router do
     plug :accepts, ["json"]
   end
 
-  # Last, because it matches every path: a route declared after it is unreachable.
+  # Answers a file, a thumbnail and every refusal itself, so only a folder reaches the listing.
+  pipeline :files do
+    plug SlimServeWeb.BrowseController
+  end
+
   scope "/", SlimServeWeb do
     pipe_through :serve
 
@@ -30,7 +34,14 @@ defmodule SlimServeWeb.Router do
     get "/.app/login", LoginController, :new
     post "/.app/login", LoginController, :create
     post "/.app/logout", LoginController, :delete
+  end
 
-    get "/*path", BrowseController, :show
+  # Last, because it matches every path: a route declared after it is unreachable.
+  scope "/", SlimServeWeb do
+    pipe_through [:serve, :files]
+
+    live_session :files, session: {SlimServeWeb.BrowseController, :session, []} do
+      live "/*path", ListingLive
+    end
   end
 end
