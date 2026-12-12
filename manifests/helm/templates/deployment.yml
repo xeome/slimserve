@@ -111,7 +111,7 @@ spec:
       {{- end }}
     spec:
       serviceAccountName: {{ $name | quote }}
-      # 5 s preStop, the app's 5 s accept window, then 20 s for open downloads.
+      # The app's 5 s accept window, then 25 s for open downloads.
       terminationGracePeriodSeconds: 30
       # Numeric: the image's USER is a name, which the kubelet cannot check as non-root.
       securityContext:
@@ -244,10 +244,6 @@ spec:
               drop:
                 - ALL
             readOnlyRootFilesystem: true
-          lifecycle:
-            preStop:
-              sleep:
-                seconds: 5
           startupProbe:
             httpGet:
               path: /.app/healthz

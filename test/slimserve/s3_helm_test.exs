@@ -325,10 +325,7 @@ defmodule SlimServe.S3HelmTest do
       assert deployment =~ "      terminationGracePeriodSeconds: 30\n"
 
       assert deployment =~ """
-                       lifecycle:
-                         preStop:
-                           sleep:
-                             seconds: 5
+                         readOnlyRootFilesystem: true
                        startupProbe:
                          httpGet:
                            path: /.app/healthz

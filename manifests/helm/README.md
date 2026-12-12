@@ -86,9 +86,9 @@ login limit then counts attempts per client address from `X-Forwarded-For`, read
 those proxies. Without it, every login through the proxy counts against the proxy's address.
 
 The probes call `/.app/healthz` (startup and liveness) and `/.app/readyz` (readiness). On shutdown
-a pod waits 5 s for the Service to drop it, accepts new requests for 5 s more, then lets open
-requests finish. The grace period is 30 s, so a download still running after about 20 s is cut, and
-a browser upload still in flight is cut too, and the user sends it again.
+a pod accepts new requests for 5 s, then lets open requests finish. The grace period is 30 s, so a
+download still running after about 25 s is cut, and a browser upload still in flight is cut too, and
+the user sends it again.
 
 `helm test <release>` checks `/.app/healthz` through the Service.
 
