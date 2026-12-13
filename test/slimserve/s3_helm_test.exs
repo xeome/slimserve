@@ -2,8 +2,6 @@ defmodule SlimServe.S3HelmTest do
   # Needs `helm` on PATH: CI installs it and runs `mix test --only helm`.
   use ExUnit.Case, async: true
 
-  import Plug.Conn
-
   @moduletag :helm
   @moduletag :tmp_dir
 
@@ -102,6 +100,9 @@ defmodule SlimServe.S3HelmTest do
     s3 = render!(tmp_dir, ["--is-upgrade", "--set", "replicas=1" | @s3])
 
     assert local[@pvc] =~ "kind: PersistentVolumeClaim"
+
+    assert local[@pvc] =~ "  annotations:\n    helm.sh/resource-policy: keep\n"
+
     assert local[@deployment] =~ "mountPath: /data\n              subPath: subpath\n"
     assert local[@deployment] =~ ~s(claimName: "files-data-pvc")
     refute Map.has_key?(s3, @pvc)
@@ -534,150 +535,4 @@ defmodule SlimServe.S3HelmTest do
     assert {_out, 0} = helm(tmp_dir, [], ["lint", "manifests/helm"])
     assert {_out, 0} = helm(tmp_dir, @s3 ++ @keys, ["lint", "manifests/helm"])
   end
-
-  describe "an upgrade previewed against a cluster" do
-    setup %{tmp_dir: tmp_dir} do
-      claim? = start_supervised!({Agent, fn -> true end})
-
-      server =
-        start_supervised!(
-          {Bandit, plug: {__MODULE__, %{test: self(), claim?: claim?}}, ip: :loopback, port: 0, startup_log: false}
-        )
-
-      {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
-
-      kubeconfig = Path.join(tmp_dir, "kubeconfig")
-
-      File.write!(kubeconfig, """
-      apiVersion: v1
-      kind: Config
-      clusters: [{name: fixture, cluster: {server: "http://127.0.0.1:#{port}"}}]
-      users: [{name: fixture, user: {token: fixture}}]
-      contexts: [{name: fixture, context: {cluster: fixture, user: fixture}}]
-      current-context: fixture
-      """)
-
-      {:ok, claim?: claim?, preview: ["--is-upgrade", "--dry-run=server", "--kubeconfig", kubeconfig]}
-    end
-
-    test "still refuses to drop an existing data claim when switching to S3", %{
-      tmp_dir: tmp_dir,
-      claim?: claim?,
-      preview: preview
-    } do
-      drop = preview ++ @s3 ++ ["--set", "persistence.enabled=false,replicas=1"]
-
-      assert {out, 1} = helm(tmp_dir, drop)
-      assert out =~ "cannot disable persistence on an upgrade with an existing data claim"
-      assert_received {:get, "/api/v1/namespaces/files/persistentvolumeclaims/files-data-pvc"}
-
-      Agent.update(claim?, fn _ -> false end)
-      assert {_out, 0} = helm(tmp_dir, drop)
-    end
-
-    test "refuses an S3 upgrade with default persistence over an existing data claim, and names the setting", %{
-      tmp_dir: tmp_dir,
-      claim?: claim?,
-      preview: preview
-    } do
-      args = preview ++ @s3 ++ ["--set", "replicas=1"]
-
-      assert {out, 1} = helm(tmp_dir, args)
-      assert out =~ "persistence.enabled=true"
-      assert_received {:get, "/api/v1/namespaces/files/persistentvolumeclaims/files-data-pvc"}
-
-      Agent.update(claim?, fn _ -> false end)
-      assert {_out, 0} = helm(tmp_dir, args)
-    end
-
-    test "keeps the data claim on a local upgrade with default values over an existing claim", %{
-      tmp_dir: tmp_dir,
-      preview: preview
-    } do
-      assert {out, 0} = helm(tmp_dir, preview)
-      assert out =~ "kind: PersistentVolumeClaim"
-    end
-
-    test "keeps the data claim on an S3 upgrade with persistence.enabled=true over an existing claim", %{
-      tmp_dir: tmp_dir,
-      preview: preview
-    } do
-      assert {out, 0} = helm(tmp_dir, preview ++ @s3 ++ ["--set", "persistence.enabled=true,replicas=1"])
-      assert out =~ "kind: PersistentVolumeClaim"
-    end
-  end
-
-  @api_resources %{
-    "/api/v1" =>
-      {"v1",
-       [
-         {"persistentvolumeclaims", "PersistentVolumeClaim"},
-         {"secrets", "Secret"},
-         {"serviceaccounts", "ServiceAccount"},
-         {"services", "Service"}
-       ]},
-    "/apis/apps/v1" => {"apps/v1", [{"deployments", "Deployment"}]},
-    "/apis/policy/v1" => {"policy/v1", [{"poddisruptionbudgets", "PodDisruptionBudget"}]}
-  }
-
-  def init(opts), do: opts
-
-  def call(%{method: "GET", request_path: path} = conn, %{test: test, claim?: claim?}) do
-    send(test, {:get, path})
-
-    case path do
-      "/version" ->
-        json(conn, 200, %{major: "1", minor: "33", gitVersion: "v1.33.0"})
-
-      # Helm 4 reads this as protobuf: an empty body is an empty schema, so the server dry-run skips validation.
-      "/openapi/v2" ->
-        send_resp(conn, 200, "")
-
-      "/api" ->
-        json(conn, 200, %{kind: "APIVersions", versions: ["v1"], serverAddressByClientCIDRs: []})
-
-      "/apis" ->
-        apps = %{groupVersion: "apps/v1", version: "v1"}
-        policy = %{groupVersion: "policy/v1", version: "v1"}
-
-        json(conn, 200, %{
-          kind: "APIGroupList",
-          apiVersion: "v1",
-          groups: [
-            %{name: "apps", versions: [apps], preferredVersion: apps},
-            %{name: "policy", versions: [policy], preferredVersion: policy}
-          ]
-        })
-
-      path when is_map_key(@api_resources, path) ->
-        {group_version, kinds} = @api_resources[path]
-        json(conn, 200, resources(group_version, kinds))
-
-      "/api/v1/namespaces/files/persistentvolumeclaims/files-data-pvc" ->
-        if Agent.get(claim?, & &1),
-          do:
-            json(conn, 200, %{
-              apiVersion: "v1",
-              kind: "PersistentVolumeClaim",
-              metadata: %{name: "files-data-pvc", namespace: "files"}
-            }),
-          else: not_found(conn)
-
-      _other ->
-        not_found(conn)
-    end
-  end
-
-  defp resources(group_version, kinds) do
-    resources =
-      for {name, kind} <- kinds, do: %{name: name, singularName: "", namespaced: true, kind: kind, verbs: ["get", "list"]}
-
-    %{kind: "APIResourceList", apiVersion: "v1", groupVersion: group_version, resources: resources}
-  end
-
-  defp not_found(conn),
-    do: json(conn, 404, %{kind: "Status", apiVersion: "v1", status: "Failure", reason: "NotFound", code: 404})
-
-  defp json(conn, status, body),
-    do: conn |> put_resp_content_type("application/json") |> send_resp(status, Jason.encode!(body))
 end

@@ -33,7 +33,12 @@ The pod mounts `/data` from the `subpath` folder of `<release>-data-pvc`, with `
 The volume must support that group, or already let UID and GID 1001 read the files, and write them
 if you turn on browser edits. `persistence.enabled` defaults to on for local storage and off on S3.
 On local storage, `persistence.enabled: false` puts the files in an `emptyDir`, which vanishes with
-the pod, so use it only for a throwaway install.
+the pod, so use it only for a throwaway install. The chart does not refuse it on an upgrade of a
+release that has its data claim. The pod then mounts an empty `/data`, and uploads to it are lost
+at the next restart. A claim with `helm.sh/resource-policy: keep` stays in place, unmounted. A
+claim from chart 3.0.0 or earlier has no such annotation, so Helm deletes it, and with a `Delete`
+reclaim policy its files. `helm uninstall` leaves the claim and its files.
+Remove it with `kubectl delete pvc <release>-data-pvc`.
 
 Local storage runs one replica by default. `replicas` above 1 needs persistence on and the cluster
 settings under [Replicas](#replicas). Every pod mounts the same `ReadWriteOnce` claim, so the chart
@@ -140,11 +145,16 @@ endpoint (`https://s3.<region>.amazonaws.com`), because a bucket that redirects 
 host answers every request with a 502. The [root README](../../README.md#serving-an-s3-bucket) lists
 what the store must support.
 
-The pod then mounts no `/data`. An S3 release keeps an existing data claim, unmounted, only with
-`persistence.enabled=true`, so switching back to local finds its files. The chart refuses an upgrade
-that would drop the claim, but only on a real upgrade or `--dry-run=server`. A plain `--dry-run`
-and `helm template` do not see the claim. Argo CD renders with `helm template`, so with pruning on,
-Argo CD deletes the claim and any files in it.
+The pod then mounts no `/data`. The data claim carries `helm.sh/resource-policy: keep`, so Helm
+leaves it in place on the switch, and switching back to local finds its files.
+
+A release installed from chart 3.0.0 or earlier has a claim without that annotation. Its first
+upgrade to this chart must keep the claim rendered: do not change `storage.backend` in that upgrade,
+and on S3 keep `persistence.enabled=true` if the claim holds files. Switch in a second upgrade.
+Otherwise Helm deletes the claim, and with a `Delete` reclaim policy its files, with no refusal.
+
+Argo CD's pruning may not honour the annotation. So with pruning on, set `persistence.enabled=true`
+before a sync that switches to S3, or Argo CD can delete the claim and any files in it.
 
 Each pod caches fetched files up to 100 MB in `/cache/downloads`, on an `emptyDir` capped at
 `s3.downloadCacheMB` (default 1024).
@@ -204,12 +214,12 @@ Chart 3 needs a SlimServe image that serves `/.app/healthz`, the one it defaults
 6. An S3 release from chart 2 has a data claim it does not use. If
    `kubectl get pvc <release>-data-pvc` shows it Pending, it never held files: delete it before the
    upgrade. If it is Bound, it may hold files from local storage: set `persistence.enabled=true` to
-   keep it. A values file copied from chart 2's `helm show values` carries
-   `persistence.enabled: true`. On S3, remove that line unless you keep a Bound claim on purpose.
-   Otherwise the deleted claim comes back Pending and `--wait` hangs. A renderer without cluster
-   access, such as Argo CD with pruning on or `helm template | kubectl apply --prune`, gets no
-   refusal and deletes the claim. So if the claim is Bound and holds files, set
-   `persistence.enabled=true` before you sync.
+   keep it. Without that setting, Helm deletes a Bound claim with no refusal. A values file copied
+   from chart 2's `helm show values` carries `persistence.enabled: true`. On S3, remove that line
+   unless you keep a Bound claim on purpose. Otherwise the deleted claim comes back Pending and
+   `--wait` hangs. Argo CD with pruning on, or `helm template | kubectl apply --prune`, also
+   deletes the claim. So if the claim is Bound and holds files, set `persistence.enabled=true`
+   before you sync.
 7. `persistence.enabled` now takes only a boolean or null. So a values file that quotes `"true"` or
    `"false"` for it must drop the quotes, and `--set-string persistence.enabled=...` becomes
    `--set persistence.enabled=...`. Otherwise the chart refuses the values. Chart 2 turned

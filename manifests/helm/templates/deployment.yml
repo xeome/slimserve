@@ -38,9 +38,6 @@
   {{- fail "thumbnail.cacheDir must be under /tmp/; the root filesystem is read-only" -}}
 {{- end -}}
 {{- $viewerLogin := false -}}
-{{- if and .Release.IsUpgrade (not (include "slimserve.persistence" .)) (lookup "v1" "PersistentVolumeClaim" $namespace (include "slimserve.claim" .)) -}}
-  {{- fail "cannot disable persistence on an upgrade with an existing data claim; set persistence.enabled=true to keep it, or delete an unused claim first" -}}
-{{- end -}}
 {{- if or (eq (toString $auth.enabled) "true") $auth.username $auth.password -}}
   {{- $viewerLogin = true -}}
   {{- if not (and $auth.username (or $existing (and $auth.password $auth.secretKeyBase))) -}}
