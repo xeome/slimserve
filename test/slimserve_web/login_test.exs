@@ -64,6 +64,18 @@ defmodule SlimServeWeb.LoginTest do
       assert csp =~ "form-action 'self'"
     end
 
+    # Plug.Upload records each temp file it writes under the pid that parsed the body.
+    test "Scenario: A multipart body from a client that has not logged in answers 404 unread", %{conn: conn} do
+      body =
+        ~s(--b\r\ncontent-disposition: form-data; name="file"; filename="x.txt"\r\n) <>
+          "content-type: text/plain\r\n\r\nhello\r\n--b--\r\n"
+
+      posted = conn |> put_req_header("content-type", "multipart/form-data; boundary=b") |> post("/a.txt", body)
+
+      assert response(posted, 404)
+      assert :ets.lookup(Plug.Upload.Path, self()) == []
+    end
+
     test "Scenario: After logging in, the same browser gets every route", %{conn: conn} do
       logged = log_in(conn)
 

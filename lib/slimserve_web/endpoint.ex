@@ -42,12 +42,9 @@ defmodule SlimServeWeb.Endpoint do
   plug Plug.RequestId
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
 
-  plug Plug.Parsers,
-    parsers: [:urlencoded, :multipart, :json],
-    pass: ["*/*"],
-    json_decoder: Phoenix.json_library()
+  # Uploads arrive over the live socket, so no form posts a multipart body.
+  plug Plug.Parsers, parsers: [:urlencoded], pass: ["*/*"]
 
-  plug Plug.MethodOverride
   # Plug.Head turns HEAD into GET, so controllers read this to skip an S3 fetch or a thumbnail render.
   plug :mark_head
   plug Plug.Head

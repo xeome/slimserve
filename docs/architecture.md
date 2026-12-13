@@ -22,7 +22,7 @@ SlimServe is one OTP application, `:slimserve`, with no database.
 Bandit
   -> SlimServeWeb.Endpoint   SlimServeWeb.Health (the two probe paths, before the HTTPS redirect),
                              Plug.Static (priv/static, at /.app), live reload in dev, RequestId,
-                             Telemetry, Parsers, MethodOverride, Head, SlimServeWeb.ClientIp
+                             Telemetry, Parsers, Head, SlimServeWeb.ClientIp
                              (X-Forwarded-For from a trusted proxy), Session (signed cookie)
   -> SlimServeWeb.Router     :serve pipeline: session, the SlimServeWeb.Login gate, flash, root layout, CSRF protection,
                              secure headers with the CSP. No `accepts`: a download answers

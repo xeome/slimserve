@@ -18,10 +18,6 @@ defmodule SlimServeWeb.Router do
     plug :protect_from_forgery
   end
 
-  pipeline :api do
-    plug :accepts, ["json"]
-  end
-
   # Answers a file, a thumbnail and every refusal itself, so only a folder reaches the listing.
   pipeline :files do
     plug SlimServeWeb.BrowseController

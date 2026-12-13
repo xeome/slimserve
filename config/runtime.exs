@@ -116,6 +116,13 @@ if config_env() != :test do
       download_cache_bytes: megabytes.("SLIMSERVE_DOWNLOAD_CACHE_MB", "1024"),
       download_cache_dir: set.("SLIMSERVE_DOWNLOAD_CACHE_DIR") || Path.join(System.tmp_dir!(), "slimserve-downloads")
   else
+    # A prod server has no default root: serving the release's own working directory by accident would
+    # publish it. Only with PHX_SERVER, as the release image sets it, so a prod mix task runs without a root.
+    if config_env() == :prod and System.get_env("PHX_SERVER") != nil and
+         not File.dir?(System.get_env("SLIMSERVE_ROOT", "")) do
+      raise "SLIMSERVE_ROOT must name an existing directory"
+    end
+
     root = Path.expand(System.get_env("SLIMSERVE_ROOT", "."))
     # The Go app read its logins from this file, and SlimServe would serve it as a plain file.
     if File.exists?(Path.join(root, "slimserve.json")), do: refuse_go.(Path.join(root, "slimserve.json") <> " exists")
@@ -133,13 +140,6 @@ if config_env() != :test do
     write_password: write_password,
     upload_max_bytes: megabytes.("SLIMSERVE_UPLOAD_MAX_MB", "100"),
     upload_types: upload_types
-end
-
-# A prod server has no default root: serving the release's own working directory by accident would
-# publish it. Only with PHX_SERVER, as the release image sets it, so a prod mix task runs without a root.
-if config_env() == :prod and System.get_env("PHX_SERVER") != nil and System.get_env("SLIMSERVE_STORAGE") != "s3" and
-     not File.dir?(System.get_env("SLIMSERVE_ROOT", "")) do
-  raise "SLIMSERVE_ROOT must name an existing directory"
 end
 
 if config_env() == :dev do

@@ -34,7 +34,7 @@ defmodule SlimServeWeb.ListingLive do
        watch: %{},
        topics: []
      )
-     |> assign(raw: nil, entries_hash: nil, filter: "", filter_form: to_form(%{"filter" => ""}), selected: nil)
+     |> assign(raw: nil, filter: "", filter_form: to_form(%{"filter" => ""}), selected: nil)
      |> assign(
        write?: write?,
        confirm: nil,
@@ -398,15 +398,12 @@ defmodule SlimServeWeb.ListingLive do
     end
   end
 
-  # The hash covers the store's own entries only, never a rendered or time-relative string.
   defp put_raw(socket, raw) do
-    hash = :erlang.phash2(raw)
-
-    if hash == socket.assigns.entries_hash do
+    if raw == socket.assigns.raw do
       socket
     else
       socket
-      |> assign(raw: raw, entries_hash: hash)
+      |> assign(raw: raw)
       |> put_levels(raw)
       |> put_tree()
       |> assign(meta: meta(raw), card: card(raw))
@@ -496,7 +493,7 @@ defmodule SlimServeWeb.ListingLive do
     |> cancel_uploads()
     |> assign(tree: Map.take(socket.assigns.tree, keep))
     |> assign(segments: segments, page_title: "/" <> Enum.join(segments, "/"), crumbs: crumbs(segments))
-    |> assign(entries_hash: nil, filter: "", filter_form: to_form(%{"filter" => ""}), selected: nil, confirm: nil)
+    |> assign(raw: nil, filter: "", filter_form: to_form(%{"filter" => ""}), selected: nil, confirm: nil)
     |> assign(picker: %{}, target: nil, moving: nil)
     |> put_raw(raw)
   end

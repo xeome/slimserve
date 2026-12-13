@@ -11,7 +11,7 @@ which settings refuse to boot.
 ### Requirement: Login
 
 With login on, every route but `/.app/healthz` and `/.app/readyz` SHALL answer a browser's GET
-with a 302 to `/.app/login?next=<path>` and anything else with a bare 401 until the user logs in,
+with a 302 to `/.app/login?next=<path>` and any other GET with a bare 401 until the user logs in,
 and a live socket without the login SHALL be refused at mount. A login SHALL return to `next`
 only when it is a local path, else to `/`. Changing the password or `SECRET_KEY_BASE` SHALL log
 every session out. A refusal SHALL carry the app's content security policy.
@@ -69,6 +69,12 @@ every session out. A refusal SHALL carry the app's content security policy.
 - **THEN** a GET or POST to `/.app/login` and a POST to `/.app/logout` answer 404, behind the
   CSRF check too
 - **AND** pages show no logout button
+
+#### Scenario: A multipart body from a client that has not logged in answers 404 unread
+
+- **WHEN** login is on and a client that has not logged in POSTs a multipart body holding a file
+  to `/a.txt`
+- **THEN** it gets 404 and the server writes no upload temp file
 
 ### Requirement: Login age
 

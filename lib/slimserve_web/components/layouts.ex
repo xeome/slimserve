@@ -8,10 +8,6 @@ defmodule SlimServeWeb.Layouts do
 
   attr :flash, :map, required: true, doc: "the map of flash messages"
 
-  attr :current_scope, :map,
-    default: nil,
-    doc: "the current [scope](https://phoenix.hexdocs.pm/scopes.html)"
-
   attr :login_page, :boolean, default: false, doc: "hides the logout button"
   attr :write?, :boolean, default: false, doc: "the session holds write rights"
   attr :rail, :string, default: nil, doc: ~s(the sidebar's stored state: "rail", "open", or nil for none yet)

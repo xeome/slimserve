@@ -3,8 +3,7 @@ import Config
 config :esbuild,
   version: "0.28.2",
   slimserve: [
-    args:
-      ~w(js/app.js --bundle --target=es2022 --outdir=../priv/static/assets/js --external:/fonts/* --external:/images/* --alias:@=.),
+    args: ~w(js/app.js --bundle --target=es2022 --outdir=../priv/static/assets/js --external:/fonts/* --alias:@=.),
     cd: Path.expand("../assets", __DIR__),
     env: %{"NODE_PATH" => [Path.expand("../deps", __DIR__), Mix.Project.build_path()]}
   ]
@@ -29,7 +28,7 @@ config :slimserve, SlimServeWeb.Endpoint,
   # On shutdown an open HTTP request runs to its end: the pod's grace period is the one limit.
   http: [thousand_island_options: [shutdown_timeout: :infinity]],
   render_errors: [
-    formats: [html: SlimServeWeb.ErrorHTML, json: SlimServeWeb.ErrorJSON],
+    formats: [html: SlimServeWeb.ErrorHTML],
     layout: false
   ],
   pubsub_server: SlimServe.PubSub,

@@ -5,7 +5,7 @@ defmodule SlimServeWeb do
   those modules here.
   """
 
-  def static_paths, do: ~w(assets fonts images favicon.ico robots.txt)
+  def static_paths, do: ~w(assets fonts favicon.ico)
 
   def router do
     quote do
@@ -17,15 +17,9 @@ defmodule SlimServeWeb do
     end
   end
 
-  def channel do
-    quote do
-      use Phoenix.Channel
-    end
-  end
-
   def controller do
     quote do
-      use Phoenix.Controller, formats: [:html, :json]
+      use Phoenix.Controller, formats: [:html]
 
       import Plug.Conn
 
@@ -38,14 +32,6 @@ defmodule SlimServeWeb do
       use Phoenix.LiveView
 
       on_mount SlimServeWeb.Login
-
-      unquote(html_helpers())
-    end
-  end
-
-  def live_component do
-    quote do
-      use Phoenix.LiveComponent
 
       unquote(html_helpers())
     end
