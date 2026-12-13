@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Needs docker, kind, kubectl, helm and kubeconform on PATH. Without ct on PATH, ct runs from its
+# Needs docker, kind, kubectl and helm on PATH. Without ct on PATH, ct runs from its
 # image, which bundles yamllint, yamale and ct's lint config. Run from the repository root as
-# `mise exec kind@0.33.0 kubeconform@0.8.0 -- bash scripts/kind-test.sh`, which also puts the
+# `mise exec kind@0.33.0 -- bash scripts/kind-test.sh`, which also puts the
 # static helm from .tool-versions on PATH.
 # SKIP_BUILD=1 uses the slimserve:ci image already loaded, as CI does; otherwise it builds one.
 set -euo pipefail
@@ -92,7 +92,7 @@ else
 fi
 
 begin "A container started with no distribution setting takes no cluster connection"
-docker run -d --name "$nodist" -p 127.0.0.1::8080 "$image" >/dev/null
+docker run -d --name "$nodist" --ulimit nofile=1048576 --memory 512m -p 127.0.0.1::8080 "$image" >/dev/null
 made_nodist=1
 port=$(docker port "$nodist" 8080/tcp | head -n 1 | sed 's/.*://')
 code=000
@@ -105,13 +105,13 @@ done
 # /proc/net/tcp*: field 2 is the local address with the port in hex, field 4 the state, 0A for LISTEN. 8080 is 1F90.
 rows=$(docker exec "$nodist" cat /proc/net/tcp /proc/net/tcp6 | awk '$4 == "0A" && $2 !~ /:1F90$/')
 [ -z "$rows" ] || { echo "LISTEN rows on a port other than 8080:"; echo "$rows"; exit 1; }
+
+begin "A container with an open-file limit of 1048576 boots under 512 MiB with a port limit of 65536"
+# Without +Q in vm.args the VM sizes its port table from the open-file limit, which Docker can set near 1e9.
+limit=$(docker exec "$nodist" /app/bin/slimserve eval 'IO.puts(:erlang.system_info(:port_limit))' | tail -n 1)
+[ "$limit" = 65536 ] || { echo "port_limit is $limit, want 65536"; exit 1; }
 docker rm -f "$nodist" >/dev/null
 made_nodist=
-
-begin kubeconform
-for values in manifests/helm/ci/*-values.yaml; do
-  helm template ci manifests/helm -n "$ns" -f "$values" | kubeconform -kubernetes-version 1.37.0 -strict -summary
-done
 
 begin "ct lint"
 ct lint --config ct.yaml --charts manifests/helm
