@@ -489,6 +489,7 @@ defmodule SlimServe.S3HelmTest do
       assert refused(tmp_dir, ["--set-string", "auth.enabled=false"]) =~ ~r/schema.*\n.*\/auth\/enabled/s
       assert refused(tmp_dir, ["--set", "main.auth.enabled=true"]) =~ ~r/schema.*\n.*main/s
       assert refused(tmp_dir, ["--set", "upload.maxMB=null"]) =~ ~r/schema.*\n.*\/upload.*maxMB/s
+      assert refused(tmp_dir, ["--set", "auth.sessionDays=null"]) =~ ~r/schema.*\n.*\/auth.*sessionDays/s
     end
 
     test "refuses persistence.enabled=True as a string, and names the key", %{tmp_dir: tmp_dir} do

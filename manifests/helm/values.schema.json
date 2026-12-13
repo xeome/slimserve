@@ -120,7 +120,8 @@
         "writePassword": { "type": ["string", "integer"] },
         "secretKeyBase": { "type": ["string", "integer"] },
         "sessionDays": { "type": "integer", "minimum": 1 }
-      }
+      },
+      "required": ["sessionDays"]
     },
     "existingSecret": { "type": "string" }
   }
