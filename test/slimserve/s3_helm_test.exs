@@ -506,6 +506,19 @@ defmodule SlimServe.S3HelmTest do
       assert refused(tmp_dir, args) =~ "persistence.enabled"
     end
 
+    test "without the schema, still refuses auth.enabled set as a string, and names the key", %{tmp_dir: tmp_dir} do
+      for value <- ~w(True yes) do
+        assert refused(tmp_dir, ["--skip-schema-validation", "--set-string", "auth.enabled=#{value}"]) =~ "auth.enabled"
+      end
+
+      for args <- [["--set", "auth.enabled=false"], ["--set", "auth.enabled=null"], []] do
+        refute render!(tmp_dir, ["--skip-schema-validation" | args])[@deployment] =~ "SLIMSERVE_USERNAME"
+      end
+
+      login = ["--set", "auth.enabled=true", "--set-string", "auth.username=alice,auth.password=pw" | @keys]
+      assert render!(tmp_dir, ["--skip-schema-validation" | login])[@deployment] =~ "name: SLIMSERVE_USERNAME"
+    end
+
     test "passes through what Kubernetes defines", %{tmp_dir: tmp_dir} do
       render!(tmp_dir, [
         "--set-string",

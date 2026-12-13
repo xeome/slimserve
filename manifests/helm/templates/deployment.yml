@@ -37,8 +37,12 @@
 {{- if not (hasPrefix "/tmp/" $cacheDir) -}}
   {{- fail "thumbnail.cacheDir must be under /tmp/; the root filesystem is read-only" -}}
 {{- end -}}
+{{- if not (or (kindIs "invalid" $auth.enabled) (kindIs "bool" $auth.enabled)) -}}
+  {{- /* Even with the schema skipped: a non-empty string such as "false" would read as on. */ -}}
+  {{- fail "auth.enabled must be true, false or null" -}}
+{{- end -}}
 {{- $viewerLogin := false -}}
-{{- if or (eq (toString $auth.enabled) "true") $auth.username $auth.password -}}
+{{- if or $auth.enabled $auth.username $auth.password -}}
   {{- $viewerLogin = true -}}
   {{- if not (and $auth.username (or $existing (and $auth.password $auth.secretKeyBase))) -}}
     {{- fail "viewer login requires auth.username, auth.password and auth.secretKeyBase" -}}
