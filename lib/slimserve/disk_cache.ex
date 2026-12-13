@@ -54,36 +54,26 @@ defmodule SlimServe.DiskCache do
   def init(opts) do
     dir = Keyword.fetch!(opts, :dir)
     ext = Keyword.fetch!(opts, :ext)
-    state = %{dir: nil, ext: ext, max_bytes: Keyword.fetch!(opts, :max_bytes), bytes: 0, holds: []}
 
-    state =
-      with :ok <- File.mkdir_p(dir),
-           {:ok, names} <- File.ls(dir) do
-        # A .tmp file is a write that a crash cut short.
-        for name <- names, name =~ ~r/^[0-9a-f]{64}\.tmp$/, do: File.rm(Path.join(dir, name))
-        %{state | dir: dir, bytes: state |> Map.put(:dir, dir) |> files(names) |> total()}
-      else
-        {:error, reason} ->
-          Logger.warning("running without a #{ext} cache: #{dir}: #{inspect(reason)}")
-          state
-      end
-
-    # Where read/2 finds the directory without asking this process. nil: no cache.
-    :persistent_term.put({__MODULE__, Keyword.fetch!(opts, :name)}, state.dir && {state.dir, ext})
-    {:ok, state}
+    with :ok <- File.mkdir_p(dir),
+         {:ok, names} <- File.ls(dir) do
+      # A .tmp file is a write that a crash cut short.
+      for name <- names, name =~ ~r/^[0-9a-f]{64}\.tmp$/, do: File.rm(Path.join(dir, name))
+      state = %{dir: dir, ext: ext, max_bytes: Keyword.fetch!(opts, :max_bytes), bytes: 0, holds: []}
+      # Where read/2 finds the directory without asking this process.
+      :persistent_term.put({__MODULE__, Keyword.fetch!(opts, :name)}, {dir, ext})
+      {:ok, %{state | bytes: state |> files(names) |> total()}}
+    else
+      {:error, reason} -> {:stop, {:cache_dir, dir, reason}}
+    end
   end
 
   @impl true
-  def handle_cast({:put, _key, _bytes}, %{dir: nil} = state), do: {:noreply, state}
-
   def handle_cast({:put, key, bytes}, state) do
     if File.exists?(path(state.dir, key, state.ext)), do: {:noreply, state}, else: {:noreply, write(state, key, bytes)}
   end
 
   @impl true
-  def handle_call({:claim, _key, _pid}, _from, %{dir: nil} = state), do: {:reply, :miss, state}
-  def handle_call({:reserve, _bytes, _pid}, _from, %{dir: nil} = state), do: {:reply, :full, state}
-
   def handle_call({:claim, key, pid}, _from, state) do
     path = path(state.dir, key, state.ext)
 

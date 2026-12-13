@@ -122,18 +122,6 @@ defmodule SlimServe.DiskCacheTest do
     assert File.write(tmp, "b") == :ok
   end
 
-  # SLIMSERVE_CACHE_DIR set but empty.
-  @tag capture_log: true
-  test "an empty cache directory runs the cache without one", %{test: name} do
-    cache = start(name, "", 1000)
-
-    DiskCache.put(cache, key("a"), "a")
-    _ = :sys.get_state(cache)
-
-    refute File.exists?(key("a") <> ".bin")
-    assert DiskCache.read(cache, key("a")) == :miss
-  end
-
   test "Scenario: Two misses of one file at once keep one copy, and a file that fills the rest still fits", %{
     tmp_dir: dir,
     test: name

@@ -133,7 +133,7 @@ if config_env() != :test do
     thumb_max_dim: String.to_integer(System.get_env("SLIMSERVE_THUMB_MAX_DIM", "250")),
     thumb_max_file_bytes: megabytes.("SLIMSERVE_THUMB_MAX_FILE_SIZE_MB", "10"),
     thumb_cache_bytes: megabytes.("SLIMSERVE_THUMB_CACHE_MB", "100"),
-    thumb_cache_dir: System.get_env("SLIMSERVE_CACHE_DIR") || Path.join(System.tmp_dir!(), "slimserve-thumbs")
+    thumb_cache_dir: set.("SLIMSERVE_CACHE_DIR") || Path.join(System.tmp_dir!(), "slimserve-thumbs")
 
   config :slimserve,
     # A user who logs in with it can change the served files.

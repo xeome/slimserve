@@ -100,7 +100,8 @@ The system SHALL serve a repeated thumbnail from disk, with the source's pixel s
 the inspector, make a new one when the source file changes, and keep the cache under its
 configured size by deleting the oldest thumbnails. It SHALL NOT store a render of a local file
 changed in the last two seconds. The cache SHALL delete only files named like its own. The system
-SHALL still answer thumbnails when the cache is down or its directory cannot be made.
+SHALL still answer thumbnails when the cache is down. A cache directory that cannot be made SHALL
+stop the start.
 
 #### Scenario: A repeated request is served from the cache
 
@@ -166,8 +167,13 @@ SHALL still answer thumbnails when the cache is down or its directory cannot be 
 - **WHEN** a thumbnail is stored with its source's width and height
 - **THEN** a lookup returns the same bytes, and the source's width and height beside them
 
-#### Scenario: A cache directory that cannot be made leaves the server without a cache
+#### Scenario: A cache directory that cannot be made stops the start
 
 - **WHEN** the server starts and the cache directory cannot be made
-- **THEN** the cache still starts
-- **AND** a stored thumbnail is dropped and a lookup misses
+- **THEN** the cache does not start
+- **AND** the error names the directory
+
+#### Scenario: An empty thumbnail cache directory takes the default
+
+- **WHEN** `SLIMSERVE_CACHE_DIR` is set empty
+- **THEN** the cache lives in its default folder under the system's temporary folder

@@ -2,7 +2,7 @@ defmodule SlimServe.RuntimeConfigTest do
   # Not async: the variables are the process-wide environment.
   use ExUnit.Case, async: false
 
-  @variables ~w(SLIMSERVE_ROOT PHX_SERVER SLIMSERVE_USERNAME SLIMSERVE_PASSWORD SECRET_KEY_BASE SLIMSERVE_WRITE_PASSWORD SLIMSERVE_UPLOAD_MAX_MB SLIMSERVE_UPLOAD_TYPES SLIMSERVE_HTTPS PHX_HOST PORT CONFIG_FILE SLIMSERVE_IGNORE_PATTERNS SLIMSERVE_CONFIG SLIMSERVE_TRUSTED_PROXIES SLIMSERVE_SESSION_DAYS)
+  @variables ~w(SLIMSERVE_ROOT PHX_SERVER SLIMSERVE_USERNAME SLIMSERVE_PASSWORD SECRET_KEY_BASE SLIMSERVE_WRITE_PASSWORD SLIMSERVE_UPLOAD_MAX_MB SLIMSERVE_UPLOAD_TYPES SLIMSERVE_HTTPS PHX_HOST PORT CONFIG_FILE SLIMSERVE_IGNORE_PATTERNS SLIMSERVE_CONFIG SLIMSERVE_TRUSTED_PROXIES SLIMSERVE_SESSION_DAYS SLIMSERVE_CACHE_DIR)
 
   setup do
     saved = Map.new(@variables, &{&1, System.get_env(&1)})
@@ -42,6 +42,10 @@ defmodule SlimServe.RuntimeConfigTest do
     for days <- ["0", "x", "7x"] do
       assert_raise RuntimeError, ~r/SLIMSERVE_SESSION_DAYS/, fn -> prod(%{"SLIMSERVE_SESSION_DAYS" => days}) end
     end
+  end
+
+  test "Scenario: An empty thumbnail cache directory takes the default" do
+    assert prod(%{"SLIMSERVE_CACHE_DIR" => ""})[:thumb_cache_dir] == Path.join(System.tmp_dir!(), "slimserve-thumbs")
   end
 
   test "Scenario: Uploads default to 100 MB of any type" do

@@ -78,17 +78,12 @@ defmodule SlimServe.ThumbCacheTest do
     assert ThumbCache.size(cache, key("a")) == {640, 480}
   end
 
-  @tag capture_log: true
-  test "Scenario: A cache directory that cannot be made leaves the server without a cache", %{tmp_dir: dir, test: name} do
+  test "Scenario: A cache directory that cannot be made stops the start", %{tmp_dir: dir, test: name} do
     # A file where the directory's parent should be, so it fails for root too.
     File.write!(Path.join(dir, "file"), "")
+    cache_dir = Path.join(dir, "file/cache")
 
-    assert {:ok, cache} =
-             start_supervised({ThumbCache, dir: Path.join(dir, "file/cache"), max_bytes: 1000, name: name})
-
-    :ok = ThumbCache.put(name, key("a"), bytes("a"), {1, 1})
-    # The pid, not the name: a cache that the put crashed would answer under its name again.
-    _ = :sys.get_state(cache)
-    assert ThumbCache.lookup(name, key("a")) == :miss
+    assert {:error, {{:cache_dir, ^cache_dir, _reason}, _child}} =
+             start_supervised({ThumbCache, dir: cache_dir, max_bytes: 1000, name: name})
   end
 end
