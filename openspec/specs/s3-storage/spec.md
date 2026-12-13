@@ -196,8 +196,7 @@ SHALL fetch no body, and a HEAD of a kept file SHALL answer from the cache.
 
 A download or thumbnail that finds its object changed in the bucket since the server last read it
 (the store answers 412) SHALL fail that request, with 502 for a download and 503 for a thumbnail.
-One that finds its object gone (404) SHALL answer 404. A thumbnail with a cached picture older than
-a day SHALL answer that old picture once more instead. The next request SHALL read the object again.
+One that finds its object gone (404) SHALL answer 404. The next request SHALL read the object again.
 
 #### Scenario: A download replaced directly in the bucket answers its new bytes on the next request
 
@@ -205,13 +204,6 @@ a day SHALL answer that old picture once more instead. The next request SHALL re
   client downloads it twice
 - **THEN** the first download answers 502
 - **AND** the second answers 200 with the new bytes
-
-#### Scenario: A thumbnail cached more than a day ago answers its old picture once after the image is replaced directly
-
-- **WHEN** the server holds a thumbnail of `pic.png` cached 24 hours ago, the image is overwritten
-  in the bucket directly, and a client asks for its thumbnail twice
-- **THEN** the first request answers 200 with the old picture
-- **AND** the second answers the thumbnail of the new picture
 
 #### Scenario: An object deleted directly from the bucket answers 404
 
@@ -221,14 +213,15 @@ a day SHALL answer that old picture once more instead. The next request SHALL re
 
 ### Requirement: Bucket thumbnails
 
-Thumbnails of bucket images SHALL behave as on disk. A thumbnail HEAD SHALL render nothing on a
-miss, and an image too big to cache SHALL answer 503 with no fetch.
+Thumbnails of bucket images SHALL behave as on disk, and an image too big to cache SHALL answer 503
+with no fetch.
 
-#### Scenario: A thumbnail HEAD renders nothing on a miss and sends no length, and a hit's length
+#### Scenario: A thumbnail HEAD on a miss fetches, renders and stores as a GET does
 
-- **WHEN** a client sends a thumbnail HEAD over HTTP/1 and HTTP/2, then a GET, then a HEAD again
-- **THEN** the first HEAD answers 200 WebP with no length and no fetch of the image
-- **AND** the GET misses, and the later HEAD hits with the GET's length and no fetch
+- **WHEN** a client sends a HEAD for the thumbnail of `one.png`, which is not cached, over HTTP/1,
+  then a GET, and the same for `two.png` over HTTP/2
+- **THEN** each HEAD fetches the image and answers 200 WebP with `x-cache: miss` and the GET's length
+- **AND** each GET answers `x-cache: hit` with no fetch
 
 #### Scenario: A thumbnail HEAD for an image too big to cache answers the GET's 503 and fetches nothing
 

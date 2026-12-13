@@ -38,7 +38,7 @@ defmodule SlimServe.ThumbCacheTest do
 
     assert Enum.sort(File.ls!(dir)) == [thumb("a"), thumb("c")]
     assert ThumbCache.lookup(cache, key("b")) == :miss
-    assert {:ok, bytes, _age} = ThumbCache.lookup(cache, key("c"))
+    assert {:ok, bytes} = ThumbCache.lookup(cache, key("c"))
     assert bytes == bytes("c")
   end
 
@@ -73,9 +73,8 @@ defmodule SlimServe.ThumbCacheTest do
     cache = start(name, dir, 1000)
     put(cache, key("a"), bytes("a"), {640, 480})
 
-    assert {:ok, bytes, age} = ThumbCache.lookup(cache, key("a"))
+    assert {:ok, bytes} = ThumbCache.lookup(cache, key("a"))
     assert bytes == bytes("a")
-    assert age in 0..1
     assert ThumbCache.size(cache, key("a")) == {640, 480}
   end
 

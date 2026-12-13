@@ -46,12 +46,6 @@ defmodule SlimServe.Thumbnail do
     end
   end
 
-  @doc """
-  From its header alone. A truncated file passes this and still fails to render.
-  """
-  @spec loadable?(Path.t()) :: boolean()
-  def loadable?(path), do: check_loader(path) == :ok
-
   defp check_loader(path) do
     case Foreign.find_load(path) do
       {:ok, loader} when loader in @loaders -> :ok

@@ -40,13 +40,7 @@ defmodule SlimServe.Storage.S3.Download do
     end
   end
 
-  def with_file(object, fun, head? \\ false)
-
-  # A GET's other failures (bytes libvips cannot decode, a full cache, S3 down) need the bytes.
-  def with_file(%{size: size}, _fun, true) when size > @max_cached, do: {:error, :unavailable}
-  def with_file(_object, _fun, true), do: :head
-
-  def with_file(object, fun, false) do
+  def with_file(object, fun) do
     case cached(object, false) do
       {:ok, path, _how} ->
         try do

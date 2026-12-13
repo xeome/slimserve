@@ -1138,7 +1138,7 @@ defmodule SlimServeWeb.ListingLive do
     ext = entry.name |> Path.extname() |> String.trim_leading(".") |> String.upcase()
     dims = entry.thumb && ThumbCache.size(entry.thumb)
 
-    # With no size the server has no entry, but the browser may hold the listing URL's copy for a day.
+    # With no size the server has no entry, but the browser may hold the listing URL's copy for good.
     # A URL without v= is answered no-cache, so the browser asks, and the server renders and stores again.
     thumb = if(row.thumb && !dims, do: row.href <> "?thumb=1", else: row.thumb)
     Map.merge(row, %{ext: ext, dims: dims, thumb: thumb})

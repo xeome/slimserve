@@ -36,9 +36,6 @@ defmodule SlimServe.DiskCache do
   @spec put(atom(), key(), binary()) :: :ok
   def put(name, key, bytes), do: GenServer.cast(name, {:put, key, bytes})
 
-  @spec replace(atom(), key(), binary()) :: :ok
-  def replace(name, key, bytes), do: GenServer.cast(name, {:replace, key, bytes})
-
   @spec claim(atom(), key()) :: {:ok, Path.t()} | :miss
   def claim(name, key), do: GenServer.call(name, {:claim, key, self()})
 
@@ -77,13 +74,11 @@ defmodule SlimServe.DiskCache do
   end
 
   @impl true
-  def handle_cast({op, _key, _bytes}, %{dir: nil} = state) when op in [:put, :replace], do: {:noreply, state}
+  def handle_cast({:put, _key, _bytes}, %{dir: nil} = state), do: {:noreply, state}
 
   def handle_cast({:put, key, bytes}, state) do
     if File.exists?(path(state.dir, key, state.ext)), do: {:noreply, state}, else: {:noreply, write(state, key, bytes)}
   end
-
-  def handle_cast({:replace, key, bytes}, state), do: {:noreply, write(state, key, bytes)}
 
   @impl true
   def handle_call({:claim, _key, _pid}, _from, %{dir: nil} = state), do: {:reply, :miss, state}
@@ -168,14 +163,13 @@ defmodule SlimServe.DiskCache do
   defp write(%{dir: dir} = state, key, bytes) do
     path = path(dir, key, state.ext)
     tmp = Path.join(dir, key <> ".tmp")
-    replaced = size(path)
 
     # The rename is atomic, so a reader sees the whole file or none. mkdir_p: a /tmp cleaner may
     # have removed an idle cache directory.
     with :ok <- File.mkdir_p(dir),
          :ok <- File.write(tmp, bytes),
          :ok <- File.rename(tmp, path) do
-      evict(%{state | bytes: state.bytes + byte_size(bytes) - replaced}, 0, [path])
+      evict(%{state | bytes: state.bytes + byte_size(bytes)}, 0, [path])
     else
       {:error, reason} ->
         Logger.warning("#{state.ext} cache write failed: #{path}: #{inspect(reason)}")

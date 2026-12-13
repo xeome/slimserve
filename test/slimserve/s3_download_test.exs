@@ -178,41 +178,34 @@ defmodule SlimServe.S3DownloadTest do
   defp without(conn, names), do: Enum.reject(resp_headers(conn), &(elem(&1, 0) in names))
 
   @tag :tmp_dir
-  test "Scenario: A thumbnail HEAD renders nothing on a miss and sends no length, and a hit's length", %{
+  test "Scenario: A thumbnail HEAD on a miss fetches, renders and stores as a GET does", %{
     bucket: bucket,
     tmp_dir: tmp_dir
   } do
     thumb_cache(tmp_dir)
-    S3.put(bucket, "pic.png", png(8))
-    path = "/#{bucket}/pic.png"
     port = start_bandit()
 
-    thumb = fn http, method ->
-      :http |> http.connect("127.0.0.1", port) |> elem(1) |> fetch(method, [], "/pic.png?thumb=1")
-    end
+    for {http, name} <- [{Mint.HTTP1, "one.png"}, {Mint.HTTP2, "two.png"}] do
+      S3.put(bucket, name, png(8))
+      path = "/#{bucket}/#{name}"
 
-    for http <- [Mint.HTTP1, Mint.HTTP2] do
-      assert {:done, head} = thumb.(http, "HEAD")
+      thumb = fn method ->
+        :http |> http.connect("127.0.0.1", port) |> elem(1) |> fetch(method, [], "/#{name}?thumb=1")
+      end
+
+      assert {:done, head} = thumb.("HEAD")
+      assert_received {:proxied, %{method: "GET", path: ^path}}, inspect(http)
+      _ = :sys.get_state(ThumbCache)
+
+      assert {:done, get} = thumb.("GET")
       refute_received {:proxied, %{method: "GET", path: ^path}}, inspect(http)
+      length = [Integer.to_string(byte_size(body(get)))]
 
-      assert {wire_status(head), wire_header(head, "content-type"), wire_header(head, "content-length"), body(head)} ==
-               {[200], ["image/webp"], [], ""},
+      assert {wire_status(head), wire_header(head, "content-type"), wire_header(head, "x-cache"),
+              wire_header(head, "content-length"), body(head)} == {[200], ["image/webp"], ["miss"], length, ""},
              inspect(http)
-    end
 
-    assert {:done, get} = thumb.(Mint.HTTP1, "GET")
-    assert_received {:proxied, %{method: "GET", path: ^path}}
-    length = [Integer.to_string(byte_size(body(get)))]
-    assert {wire_header(get, "x-cache"), wire_header(get, "content-length")} == {["miss"], length}
-    _ = :sys.get_state(ThumbCache)
-
-    for http <- [Mint.HTTP1, Mint.HTTP2] do
-      assert {:done, hit} = thumb.(http, "HEAD")
-      refute_received {:proxied, %{method: "GET", path: ^path}}, inspect(http)
-
-      assert {wire_status(hit), wire_header(hit, "x-cache"), wire_header(hit, "content-length"), body(hit)} ==
-               {[200], ["hit"], length, ""},
-             inspect(http)
+      assert wire_header(get, "x-cache") == ["hit"], inspect(http)
     end
   end
 
@@ -316,32 +309,10 @@ defmodule SlimServe.S3DownloadTest do
        %{conn: conn, bucket: bucket, tmp_dir: tmp_dir} do
     thumb_cache(tmp_dir)
     S3.put(bucket, "pic.png", png(8))
-    assert head(conn, "/pic.png?thumb=1").status == 200
+    assert head(conn, "/pic.png").status == 200
     S3.put(bucket, "pic.png", png(16))
 
     assert get(conn, "/pic.png?thumb=1").status == 503
-    assert conn |> get("/pic.png?thumb=1") |> response(200) |> width() == 16
-  end
-
-  @tag :tmp_dir
-  test "Scenario: A thumbnail cached more than a day ago answers its old picture once after the image is replaced directly",
-       %{
-         conn: conn,
-         bucket: bucket,
-         tmp_dir: tmp_dir
-       } do
-    thumb_cache(tmp_dir)
-    S3.put(bucket, "pic.png", png(8))
-    [etag] = bucket |> S3.raw(:head, "pic.png") |> Req.Response.get_header("etag")
-    assert head(conn, "/pic.png?thumb=1").status == 200
-
-    # The old picture's entry, as the cache lays it out.
-    {:ok, old} = 4 |> Image.build_image!(8, [200, 80, 40]) |> Image.write_to_buffer(".webp")
-    key = ThumbCache.key("pic.png", etag, Application.fetch_env!(:slimserve, :thumb_max_dim))
-    File.write!(Path.join(tmp_dir, key <> ".webp"), <<System.os_time(:second) - 86_400::64, 1::32, 1::32, old::binary>>)
-    S3.put(bucket, "pic.png", png(16))
-
-    assert conn |> get("/pic.png?thumb=1") |> response(200) == old
     assert conn |> get("/pic.png?thumb=1") |> response(200) |> width() == 16
   end
 
@@ -375,7 +346,7 @@ defmodule SlimServe.S3DownloadTest do
   } do
     thumb_cache(tmp_dir)
     S3.put(bucket, "pic.png", png(8))
-    assert head(conn, "/pic.png?thumb=1").status == 200
+    assert head(conn, "/pic.png").status == 200
     S3.delete(bucket, "pic.png")
 
     assert get(conn, "/pic.png?thumb=1").status == 404
@@ -389,8 +360,9 @@ defmodule SlimServe.S3DownloadTest do
   } do
     thumb_cache(tmp_dir)
     S3.put(bucket, "pic.png", png(8))
-    # Reads the stat and downloads nothing, so the GET below reaches its download well inside the refute.
-    assert head(conn, "/pic.png?thumb=1").status == 200
+    # A download HEAD reads the stat and fetches nothing, so the GET below reaches its download well
+    # inside the refute.
+    assert head(conn, "/pic.png").status == 200
 
     test = self()
     slots = min(System.schedulers_online(), div(:erlang.system_info(:dirty_io_schedulers), 2))

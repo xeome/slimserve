@@ -22,5 +22,7 @@ config :slimserve, shutdown_wait_ms: 0
 config :slimserve,
   thumb_max_dim: 64,
   thumb_max_file_bytes: 1024 * 1024,
+  # A fixture written just before its request is still stored.
+  thumb_settle_seconds: 0,
   thumb_cache_bytes: 1024 * 1024,
   thumb_cache_dir: Path.join(System.tmp_dir!(), "slimserve-thumbs-test-#{System.pid()}")

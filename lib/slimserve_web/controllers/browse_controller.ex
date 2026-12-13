@@ -65,27 +65,22 @@ defmodule SlimServeWeb.BrowseController do
   end
 
   defp thumb(conn, {:file, file}, max_dim) when is_binary(file) do
-    generate = fn ->
-      cond do
-        conn.private[:head?] != true -> Thumbnail.generate(file, max_dim)
-        Thumbnail.loadable?(file) -> :head
-        true -> {:error, :not_loadable}
-      end
-    end
-
     with true <- Thumbnail.image?(file),
          {:ok, stat} <- File.stat(file, time: :posix) do
-      thumbnail(conn, stat.size, ThumbCache.key(file, stat, max_dim), generate)
+      # The file may still be being written. ctime has whole seconds, so a change at x.9 reads as x,
+      # and the default is 3, not 2: with 2, a render at x+2.4 of a change at x.9 would be stored.
+      store? = settled?(stat.ctime, System.os_time(:second), Application.get_env(:slimserve, :thumb_settle_seconds, 3))
+      thumbnail(conn, stat.size, ThumbCache.key(file, stat, max_dim), fn -> Thumbnail.generate(file, max_dim) end, store?)
     else
       _ -> BrowseHTML.send_not_found(conn)
     end
   end
 
   defp thumb(conn, {:file, %{key: key, etag: etag} = object}, max_dim) do
-    generate = fn -> Download.with_file(object, &Thumbnail.generate(&1, max_dim), conn.private[:head?] == true) end
+    generate = fn -> Download.with_file(object, &Thumbnail.generate(&1, max_dim)) end
 
     if Thumbnail.image?(key) do
-      thumbnail(conn, object.size, ThumbCache.key(key, etag, max_dim), generate)
+      thumbnail(conn, object.size, ThumbCache.key(key, etag, max_dim), generate, true)
     else
       BrowseHTML.send_not_found(conn)
     end
@@ -167,39 +162,33 @@ defmodule SlimServeWeb.BrowseController do
   defp span(first, _last, size) when first >= size, do: :unsatisfiable
   defp span(first, last, size), do: {first, min(last || size - 1, size - 1)}
 
-  @day 86_400
+  @spec settled?(integer(), integer(), non_neg_integer()) :: boolean()
+  def settled?(ctime, now, window), do: now - ctime >= window
 
-  defp thumbnail(conn, size, key, generate) do
+  defp thumbnail(conn, size, key, generate, store?) do
     # The size is checked before libvips opens the file. A file libvips cannot decode is not an image.
     if size > Application.fetch_env!(:slimserve, :thumb_max_file_bytes),
       do: send_resp(conn, 413, "Content Too Large"),
-      else: cached(conn, key, generate, ThumbCache.lookup(key))
+      else: cached(conn, key, generate, store?, ThumbCache.lookup(key))
   end
 
-  defp cached(conn, key, _generate, {:ok, webp, age}) when age < @day, do: send_webp(conn, key, "hit", webp, @day - age)
-
-  defp cached(conn, key, generate, {:ok, webp, _age}) do
-    old = fn _reason -> send_webp(conn, key, "hit", webp, 0) end
-    if conn.private[:head?] == true, do: old.(:head), else: render(conn, key, generate, &ThumbCache.replace/4, old)
-  end
-
-  defp cached(conn, key, generate, :miss), do: render(conn, key, generate, &ThumbCache.put/4, &failed(conn, &1))
+  defp cached(conn, key, _generate, _store?, {:ok, webp}), do: send_webp(conn, "hit", webp, cache_control(conn, key))
+  defp cached(conn, key, generate, store?, :miss), do: render(conn, key, generate, store?)
 
   # One slot covers the whole of generate: for an S3 image, its download too, so at most one source
   # per slot waits in the download cache.
-  defp render(conn, key, generate, store, on_error) do
+  defp render(conn, key, generate, store?) do
     case RenderQueue.run(generate) do
-      {:ok, webp, dims} ->
+      {:ok, webp, dims} when store? ->
         # A cast: the cache logs a failed write, and it only costs the next request a miss.
-        store.(ThumbCache, key, webp, dims)
-        send_webp(conn, key, "miss", webp, @day)
+        ThumbCache.put(ThumbCache, key, webp, dims)
+        send_webp(conn, "miss", webp, cache_control(conn, key))
 
-      # Bandit adds no content-length to an empty HEAD answer, so the client is told no length, not 0.
-      :head ->
-        conn |> put_resp_content_type("image/webp", nil) |> put_resp_header("x-cache", "miss") |> send_resp(200, "")
+      {:ok, webp, _dims} ->
+        send_webp(conn, "miss", webp, "private, no-cache")
 
       {:error, reason} ->
-        on_error.(reason)
+        failed(conn, reason)
     end
   end
 
@@ -207,10 +196,12 @@ defmodule SlimServeWeb.BrowseController do
   defp failed(conn, _reason), do: BrowseHTML.send_not_found(conn)
 
   # A URL whose v= is not the current key may name a file that has changed since, so the browser
-  # asks again each time. The ETag is of the bytes, so a render that comes out the same still answers 304.
-  defp send_webp(conn, key, cache, webp, max_age) do
+  # asks again each time.
+  defp cache_control(conn, key),
+    do: if(conn.params["v"] == key, do: "private, max-age=31536000, immutable", else: "private, no-cache")
+
+  defp send_webp(conn, cache, webp, cache_control) do
     etag = ~s(") <> (:sha256 |> :crypto.hash(webp) |> binary_part(0, 16) |> Base.encode16(case: :lower)) <> ~s(")
-    cache_control = if conn.params["v"] == key, do: "private, max-age=#{max_age}", else: "private, no-cache"
 
     conn =
       conn

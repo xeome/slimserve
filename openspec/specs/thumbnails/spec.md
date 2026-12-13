@@ -75,65 +75,74 @@ of the CPU cores and half the Erlang VM's dirty I/O schedulers (`+SDio`, 10 by d
 
 ### Requirement: Thumbnail caching in the browser
 
-The listing's thumbnail URL SHALL name a version that changes with the file's path, inode, times
-and size, or an S3 object's key and ETag, and with the configured thumbnail size. A thumbnail answer
-SHALL carry an ETag of its bytes, and `cache-control: private, max-age` of up to one day when the
-URL names the current version, else `private, no-cache`. A matching `If-None-Match` SHALL answer
-304. A same-second, same-size overwrite keeps the version, so its old thumbnail can show for a day.
+The listing's thumbnail URL SHALL name a version that changes with the file's path, inode, times and
+size, or an S3 object's key and ETag, and with the thumbnail size. An answer SHALL carry an ETag of
+its bytes, and `cache-control: private, max-age=31536000, immutable` when the URL names the current
+version, except for a render that "Thumbnail cache" does not store because its file changed in the
+last two seconds, else `private, no-cache`. A matching `If-None-Match` SHALL answer 304.
 
-#### Scenario: A thumbnail is cached by the browser for up to a day
+#### Scenario: A thumbnail is cached by the browser for good
 
 - **WHEN** a client fetches the thumbnail URL that the listing shows for `a.png`
-- **THEN** the answer carries `cache-control: private, max-age=86400` and an ETag
+- **THEN** the answer carries `cache-control: private, max-age=31536000, immutable` and an ETag
 - **AND** the same thumbnail fetched with `v=old` carries `cache-control: private, no-cache` and
   the same ETag
 
 #### Scenario: A revalidated thumbnail answers 304
 
-- **WHEN** a client requests a thumbnail with `If-None-Match` set to the ETag of its last answer
+- **WHEN** a client requests the thumbnail of `a.png` with `If-None-Match` set to the ETag of its
+  last answer
 - **THEN** the answer is 304 with no body
 
 ### Requirement: Thumbnail cache
 
 The system SHALL serve a repeated thumbnail from disk, with the source's pixel size beside it for
 the inspector, make a new one when the source file changes, and keep the cache under its
-configured size by deleting the oldest thumbnails. The cache SHALL delete only files named like
-its own. The system SHALL still answer thumbnails when the cache is down or its directory cannot
-be made.
+configured size by deleting the oldest thumbnails. It SHALL NOT store a render of a local file
+changed in the last two seconds. The cache SHALL delete only files named like its own. The system
+SHALL still answer thumbnails when the cache is down or its directory cannot be made.
 
 #### Scenario: A repeated request is served from the cache
 
-- **WHEN** a client requests the same thumbnail twice
+- **WHEN** a client requests the thumbnail of `a.png`, last changed a minute ago, twice
 - **THEN** the first answer carries `x-cache: miss` and the second `x-cache: hit`
 - **AND** both carry the same bytes
 
+#### Scenario: A thumbnail of a file changed in the last two seconds is not stored
+
+- **WHEN** `a.png` was written a second ago, and a client fetches the thumbnail URL that the listing
+  shows for it twice
+- **THEN** both answers carry `x-cache: miss` and `cache-control: private, no-cache`
+
 #### Scenario: A thumbnail and its source's pixel size are one cache entry
 
-- **WHEN** a client requests a thumbnail on an empty cache
+- **WHEN** a client requests the thumbnail of `a.png` on an empty cache
 - **THEN** the cache directory holds one entry for it, so an eviction never keeps the size
   without the thumbnail
 
-#### Scenario: A HEAD on a cold cache renders and caches nothing
+#### Scenario: A HEAD on a cold cache renders and stores as a GET does
 
-- **WHEN** a client sends a HEAD for a thumbnail that is not cached, and then a GET
-- **THEN** the HEAD answers the GET's status and content type with `x-cache: miss`
-- **AND** the GET still misses, so the HEAD stored nothing
+- **WHEN** a client sends a HEAD for the thumbnail of `a.png`, which is not cached, and then a GET
+- **THEN** the HEAD answers 200 WebP with `x-cache: miss`
+- **AND** the GET answers `x-cache: hit` with the same ETag
 
 #### Scenario: A changed source file misses the cache
 
-- **WHEN** an image is replaced after its thumbnail was cached
+- **WHEN** `a.png` is overwritten with a picture of another size after its thumbnail was cached
 - **THEN** the next request answers `x-cache: miss` with a thumbnail of the new image
 
 #### Scenario: A replacement with the same size and time misses the cache
 
-- **WHEN** another image of the same byte size and modification time is moved onto a cached image
+- **WHEN** another image of the same byte size and modification time is moved onto `a.png`, whose
+  thumbnail is cached
 - **THEN** the next request answers `x-cache: miss` with a thumbnail of the new image
 
 #### Scenario: A thumbnail is served while the cache process is down
 
-- **WHEN** the cache is not running
-- **THEN** a thumbnail cached before answers `x-cache: hit`
-- **AND** one not cached answers `x-cache: miss`
+- **WHEN** the cache is not running, the thumbnail of `a.png` was cached before, and that of `b.png`
+  was not
+- **THEN** the thumbnail of `a.png` answers `x-cache: hit`
+- **AND** that of `b.png` answers `x-cache: miss`
 
 #### Scenario: A put past the cap deletes the oldest thumbnails
 
@@ -162,27 +171,3 @@ be made.
 - **WHEN** the server starts and the cache directory cannot be made
 - **THEN** the cache still starts
 - **AND** a stored thumbnail is dropped and a lookup misses
-
-### Requirement: Thumbnail age
-
-The system SHALL render a thumbnail again when its stored copy was made a day ago or more. When
-that render fails, the system SHALL serve the stored copy with `max-age=0`. A HEAD on a stored copy
-a day old or more SHALL render nothing and SHALL answer from the stored copy with `max-age=0`.
-
-#### Scenario: A thumbnail entry older than a day is rendered again
-
-- **WHEN** a client requests a thumbnail whose stored copy was made a day ago
-- **THEN** the answer is a new rendering of the image
-- **AND** the next request answers `x-cache: hit` with the new rendering
-
-#### Scenario: An old thumbnail whose source no longer renders is served with max-age=0
-
-- **WHEN** a client requests a thumbnail whose stored copy was made a day ago, and the source file now holds the text `not an image`
-- **THEN** the answer is the stored copy
-- **AND** it carries `cache-control` with `max-age=0`
-
-#### Scenario: A HEAD on an old thumbnail renders nothing
-
-- **WHEN** a client sends a HEAD for a thumbnail whose stored copy was made a day ago
-- **THEN** the answer is 200 with `cache-control` `max-age=0`
-- **AND** the stored copy is unchanged on disk

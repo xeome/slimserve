@@ -42,7 +42,7 @@ every symlink), has a component starting with ".", or is ignored by a `.slimserv
 and the download cannot disagree. The root is `config :slimserve, :root`, read from
 `SLIMSERVE_ROOT` at boot.
 
-A thumbnail is asked for as `<path>?thumb=1`; the listing adds `&v=<mtime>-<size>`, so an image that
+A thumbnail is asked for as `<path>?thumb=1`; the listing adds `&v=<key>`, the thumbnail's cache key, so an image that
 was still being copied when it was first listed re-fetches once it changes. It passes the same gate, so a hidden image has no
 thumbnail either. Only a file whose resolved name ends in jpg, jpeg, png, gif or webp gets one, and
 only when libvips would decode it as one of those formats: libvips picks its decoder from the bytes,
@@ -57,9 +57,11 @@ path, inode, ctime, modification time, size and the thumbnail size, so a changed
 the index: a hit is the file existing, and the request process reads it. libvips also runs in the
 request process, and the cache process alone writes (to a `.tmp` name, then a rename) and deletes.
 Past `SLIMSERVE_THUMB_CACHE_MB` (default 100) it deletes the oldest files down to 90% of the cap.
-The answer's `x-cache` header says `hit` or `miss`. Beside each thumbnail it stores the source's
-shown pixel size (EXIF rotation applied) as a `WxH` file under a key derived from the thumbnail's,
-which the inspector reads; a source that never had a thumbnail made shows no size.
+The answer's `x-cache` header says `hit` or `miss`. An entry is the source's shown pixel size (EXIF
+rotation applied) followed by the WebP, so the size, which the inspector reads, is evicted with its
+thumbnail; a source with no entry shows no size. An entry is used until its key changes, so the
+browser keeps a thumbnail whose `v=` is the key for good. A render of a local file changed in the
+last two seconds is not stored, because the file may still be being written.
 
 `SlimServe.Kind` sorts a name into image, video, audio, document, archive, code or other by its
 extension, for the Kind column, the card and the inspector; it gates nothing.

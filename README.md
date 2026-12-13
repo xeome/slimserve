@@ -98,6 +98,12 @@ Environment=SLIMSERVE_CACHE_DIR=/var/cache/slimserve/thumbs
 Environment=SLIMSERVE_DOWNLOAD_CACHE_DIR=/var/cache/slimserve/downloads
 ```
 
+SlimServe keeps a thumbnail until its picture's change time, modification time, size or inode
+changes. On sshfs, some SMB mounts, or a network mount whose clock runs behind this host's, the
+change time does not move on every write. There, an overwrite in place that keeps the size and the
+modification time keeps the old thumbnail, in the server's cache and in browsers, until the picture
+changes again. `touch` on the picture fixes it.
+
 ### Login
 
 With `SLIMSERVE_USERNAME` and `SLIMSERVE_PASSWORD` set, every page asks for them. Setting only one
@@ -156,8 +162,7 @@ SlimServe must be the bucket's only writer. A change made through SlimServe show
 node. A change made in the bucket directly can take up to 10 minutes to show.
 
 The store must honour `If-Match` on a GET. That is how SlimServe notices an object changed in the
-bucket directly: that download or thumbnail fails once, and the next request answers the new object. A thumbnail
-with a cached picture older than a day answers that old picture once more instead of failing.
+bucket directly: that download or thumbnail fails once, and the next request answers the new object.
 The store must also honour `If-None-Match` on a PUT and on a CompleteMultipartUpload, and accept
 `If-Match` on a DELETE and `x-amz-copy-source-if-match` on a part copy. A store that rejects
 either of those two cannot delete or move files. On such a store, a move copies the file, then

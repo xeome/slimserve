@@ -48,19 +48,6 @@ defmodule SlimServeWeb.ThumbnailTest do
   defp srcs(view),
     do: view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query("#entries img") |> LazyHTML.attribute("src")
 
-  # Writes path's cache entry as the cache lays it out.
-  defp plant(tmp_dir, path, webp, seconds) do
-    key = ThumbCache.key(path, File.stat!(path, time: :posix), @max)
-    entry = Path.join([tmp_dir, "cache", key <> ".webp"])
-    File.write!(entry, <<System.os_time(:second) - seconds::64, 1::32, 1::32, webp::binary>>)
-    {key, entry}
-  end
-
-  defp max_age(conn) do
-    assert ["private, max-age=" <> seconds] = get_resp_header(conn, "cache-control")
-    String.to_integer(seconds)
-  end
-
   defp size(webp) do
     {:ok, image} = Image.new_from_buffer(webp)
     {Image.width(image), Image.height(image)}
@@ -154,18 +141,43 @@ defmodule SlimServeWeb.ThumbnailTest do
       assert conn |> get(new) |> response(200) |> size() == {50, 30}
     end
 
-    test "Scenario: A thumbnail is cached by the browser for up to a day", %{conn: conn, root: root} do
+    test "Scenario: A thumbnail is cached by the browser for good", %{conn: conn, root: root} do
       image(root, "a.png", 100, 60)
       {:ok, view, _html} = live(conn, "/")
       [src] = srcs(view)
 
       first = get(conn, src)
-      assert get_resp_header(first, "cache-control") == ["private, max-age=86400"]
+      assert get_resp_header(first, "cache-control") == ["private, max-age=31536000, immutable"]
       assert [_etag] = get_resp_header(first, "etag")
 
       stale = get(conn, "/a.png?thumb=1&v=old")
       assert get_resp_header(stale, "cache-control") == ["private, no-cache"]
       assert get_resp_header(stale, "etag") == get_resp_header(first, "etag")
+    end
+
+    test "Scenario: A thumbnail of a file changed in the last two seconds is not stored", %{conn: conn, root: root} do
+      # So the window cannot close while the test runs.
+      settle = Application.get_env(:slimserve, :thumb_settle_seconds)
+      on_exit(fn -> Application.put_env(:slimserve, :thumb_settle_seconds, settle) end)
+      Application.put_env(:slimserve, :thumb_settle_seconds, 3600)
+
+      image(root, "a.png", 100, 60)
+      {:ok, view, _html} = live(conn, "/")
+      [src] = srcs(view)
+
+      first = get(conn, src)
+      stored()
+      again = get(conn, src)
+
+      for answer <- [first, again] do
+        assert {get_resp_header(answer, "x-cache"), get_resp_header(answer, "cache-control")} ==
+                 {["miss"], ["private, no-cache"]}
+      end
+    end
+
+    test "the settle window closes once its seconds have passed since the change" do
+      assert SlimServeWeb.BrowseController.settled?(100, 103, 3)
+      refute SlimServeWeb.BrowseController.settled?(100, 102, 3)
     end
 
     test "the inspector asks the server again for a thumbnail whose size the server no longer holds", %{
@@ -176,7 +188,7 @@ defmodule SlimServeWeb.ThumbnailTest do
       image(root, "a.png", 100, 60)
       {:ok, view, _html} = live(conn, "/")
       [src] = srcs(view)
-      assert max_age(get(conn, src)) == 86_400
+      assert get_resp_header(get(conn, src), "cache-control") == ["private, max-age=31536000, immutable"]
       stored()
 
       # The entry leaves the server, as on eviction, while the browser still holds the listing URL's copy.
@@ -272,17 +284,18 @@ defmodule SlimServeWeb.ThumbnailTest do
       assert [_entry] = File.ls!(Path.join(tmp_dir, "cache"))
     end
 
-    test "Scenario: A HEAD on a cold cache renders and caches nothing", %{conn: conn, root: root} do
+    test "Scenario: A HEAD on a cold cache renders and stores as a GET does", %{conn: conn, root: root} do
       image(root, "a.png", 1000, 600)
 
       head = head(conn, "/a.png?thumb=1")
       stored()
       get = thumb(conn, "a.png")
 
-      assert get_resp_header(get, "x-cache") == ["miss"]
+      assert get_resp_header(head, "x-cache") == ["miss"]
+      assert get_resp_header(get, "x-cache") == ["hit"]
       assert head.status == get.status
       assert get_resp_header(head, "content-type") == get_resp_header(get, "content-type")
-      assert get_resp_header(head, "x-cache") == ["miss"]
+      assert get_resp_header(head, "etag") == get_resp_header(get, "etag")
     end
 
     test "Scenario: A changed source file misses the cache", %{conn: conn, root: root} do
@@ -315,62 +328,6 @@ defmodule SlimServeWeb.ThumbnailTest do
 
       assert get_resp_header(changed, "x-cache") == ["miss"]
       assert response(changed, 200) != response(first, 200)
-    end
-
-    test "Scenario: A thumbnail entry older than a day is rendered again", %{conn: conn, root: root, tmp_dir: tmp_dir} do
-      path = image(root, "a.png", 100, 60)
-      {key, _entry} = plant(tmp_dir, path, "stale", 86_400)
-
-      renewed = get(conn, "/a.png?thumb=1&v=#{key}")
-      assert <<"RIFF", _::32, "WEBP", _::binary>> = response(renewed, 200)
-      assert max_age(renewed) == 86_400
-      stored()
-
-      # The new entry's age starts at the render, so it is not rendered again on the next request.
-      again = get(conn, "/a.png?thumb=1&v=#{key}")
-      assert get_resp_header(again, "x-cache") == ["hit"]
-      assert response(again, 200) == response(renewed, 200)
-      assert max_age(again) >= 86_399
-    end
-
-    test "a render again that comes out the same answers 304", %{conn: conn, root: root, tmp_dir: tmp_dir} do
-      path = image(root, "a.png", 100, 60)
-      first = thumb(conn, "a.png")
-      assert [etag] = get_resp_header(first, "etag")
-      stored()
-      plant(tmp_dir, path, response(first, 200), 86_400)
-
-      again = conn |> put_req_header("if-none-match", etag) |> thumb("a.png")
-      assert get_resp_header(again, "x-cache") == ["miss"]
-      assert again.status == 304
-    end
-
-    test "Scenario: An old thumbnail whose source no longer renders is served with max-age=0", %{
-      conn: conn,
-      root: root,
-      tmp_dir: tmp_dir
-    } do
-      path = Path.join(root, "fake.png")
-      File.write!(path, "not an image")
-      {key, _entry} = plant(tmp_dir, path, "old", 86_400)
-
-      old = get(conn, "/fake.png?thumb=1&v=#{key}")
-      assert response(old, 200) == "old"
-      assert max_age(old) == 0
-      assert [_etag] = get_resp_header(old, "etag")
-    end
-
-    test "Scenario: A HEAD on an old thumbnail renders nothing", %{conn: conn, root: root, tmp_dir: tmp_dir} do
-      path = image(root, "a.png", 100, 60)
-      {key, entry} = plant(tmp_dir, path, "stale", 86_400)
-      planted = File.read!(entry)
-
-      head = head(conn, "/a.png?thumb=1&v=#{key}")
-      stored()
-
-      assert head.status == 200
-      assert max_age(head) == 0
-      assert File.read!(entry) == planted
     end
 
     test "Scenario: A thumbnail is served while the cache process is down", %{conn: conn, root: root} do
