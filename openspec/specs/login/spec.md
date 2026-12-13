@@ -10,11 +10,12 @@ which settings refuse to boot.
 
 ### Requirement: Login
 
-With login on, every route but `/.app/healthz` and `/.app/readyz` SHALL answer a browser's GET
-with a 302 to `/.app/login?next=<path>` and any other GET with a bare 401 until the user logs in,
-and a live socket without the login SHALL be refused at mount. A login SHALL return to `next`
-only when it is a local path, else to `/`. Changing the password or `SECRET_KEY_BASE` SHALL log
-every session out. A refusal SHALL carry the app's content security policy.
+With login on, every route but `/.app/healthz`, `/.app/readyz`, `/.app/login` and `/.app/logout`
+SHALL answer a browser's GET with a 302 to `/.app/login?next=<path>` and any other GET with a bare
+401 until the user logs in, and a live socket without the login SHALL be refused at mount. A login
+SHALL return to `next` only when it is a local path, else to `/`. Changing the password or
+`SECRET_KEY_BASE` SHALL log every session out. A refusal SHALL carry the app's content security
+policy.
 
 #### Scenario: Every route answers the login page or a refusal until the user logs in
 
