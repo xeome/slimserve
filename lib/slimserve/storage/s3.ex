@@ -4,8 +4,8 @@ defmodule SlimServe.Storage.S3 do
   local path's (`SlimServe.Root.name?/1`) and the same ignore walker, which reads `.slimserveignore` objects.
 
   Reads go through `SlimServe.Storage.S3.Metadata`; a write asks again
-  with `fresh?` true. An ignore object that cannot be read hides its folder, and one that could not be
-  fetched makes the whole read `{:error, reason}`, not a refusal.
+  with `fresh?` true. An ignore object that cannot be read hides everything in its folder, and one that
+  could not be fetched makes the whole read `{:error, reason}`, not a refusal.
   """
 
   @behaviour SlimServe.Storage
@@ -53,10 +53,9 @@ defmodule SlimServe.Storage.S3 do
     with true <- Enum.all?(segments, &Root.name?/1),
          {:ok, rules} <- prefetch_rules([{segments, true}], false),
          {:dir, prefix} <- resolve(segments, false, &Map.fetch!(rules, &1)),
-         {:ok, {objects, prefixes}} <- listing(prefix),
-         entries = for(entry <- entries(prefix, objects, prefixes), Root.name?(entry.name), do: entry),
-         folders = for(%{dir?: true, name: name} <- entries, do: {segments ++ [name], true}),
-         {:ok, rules} <- prefetch_rules(folders, false, rules) do
+         {:ok, {objects, prefixes}} <- listing(prefix) do
+      entries = for(entry <- entries(prefix, objects, prefixes), Root.name?(entry.name), do: entry)
+
       visible =
         for entry <- entries, not ignored?(segments ++ [entry.name], entry.dir?, &Map.fetch!(rules, &1)), do: entry
 
@@ -75,26 +74,21 @@ defmodule SlimServe.Storage.S3 do
     {__MODULE__, reason} -> {:error, reason}
   end
 
-  @spec prefetch_rules([{[String.t()], boolean()}], boolean(), map()) :: {:ok, map()} | {:error, term()}
-  def prefetch_rules(paths, fresh?, known \\ %{}) do
+  @spec prefetch_rules([{[String.t()], boolean()}], boolean()) :: {:ok, map()} | {:error, term()}
+  def prefetch_rules(paths, fresh?) do
     folders =
       for {segments, dir?} <- paths,
           n <- 0..(length(segments) - if(dir?, do: 0, else: 1))//1,
-          folder = Enum.take(segments, n),
-          not Map.has_key?(known, folder),
           uniq: true,
-          do: folder
+          do: Enum.take(segments, n)
 
     folders
     |> Task.async_stream(&{&1, fetch_rules(&1, fresh?)}, timeout: :infinity)
-    |> Enum.reduce_while({:ok, known}, fn
+    |> Enum.reduce_while({:ok, %{}}, fn
       {:ok, {_folder, {:error, _reason} = error}}, _acc -> {:halt, error}
       {:ok, {folder, rules}}, {:ok, acc} -> {:cont, {:ok, Map.put(acc, folder, rules)}}
     end)
   end
-
-  def refill({:list, prefix}), do: listing(prefix)
-  def refill({:folder, key}), do: folder?(key, false)
 
   def listing(prefix), do: Metadata.fetch({:list, prefix}, false, fn -> keys(prefix, "/") end)
 

@@ -2,6 +2,7 @@ defmodule SlimServe.LocalListingTest do
   # Not async: the served root is application env, and call tracing is global.
   use ExUnit.Case, async: false
 
+  alias SlimServe.Root
   alias SlimServe.Storage.Local
 
   @moduletag :tmp_dir
@@ -73,12 +74,25 @@ defmodule SlimServe.LocalListingTest do
     assert reads == Map.new(["", "l", "t"], &{Path.join([root, &1, ".slimserveignore"]), 1})
   end
 
-  test "a subfolder with an unreadable ignore file is not listed", %{root: root} do
+  test "a subfolder with an unreadable ignore file is listed and lists nothing", %{root: root} do
     File.mkdir_p!(Path.join(root, "locked"))
     File.mkdir_p!(Path.join(root, "open"))
+    File.write!(Path.join(root, "locked/x.txt"), "x")
     File.write!(Path.join(root, "locked/.slimserveignore"), "")
     File.chmod!(Path.join(root, "locked/.slimserveignore"), 0o000)
 
-    assert names(Local.list([])) == ["open"]
+    assert names(Local.list([])) == ["locked", "open"]
+    assert Local.list(["locked"]) == {:ok, []}
+  end
+
+  test "a directory the server can neither read nor write is not listed, and a write-only one is", %{root: root} do
+    for dir <- ~w(locked drop open), do: File.mkdir_p!(Path.join(root, dir))
+    File.chmod!(Path.join(root, "locked"), 0o000)
+    File.chmod!(Path.join(root, "drop"), 0o300)
+    on_exit(fn -> for dir <- ~w(locked drop), do: File.chmod!(Path.join(root, dir), 0o700) end)
+
+    assert names(Local.list([])) == ["drop", "open"]
+    assert Root.resolve(root, ["locked"]) == :error
+    assert {:ok, _path} = Root.target(root, ["drop"], "x.txt")
   end
 end

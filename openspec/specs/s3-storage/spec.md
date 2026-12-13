@@ -75,10 +75,10 @@ valid UTF-8, or holds a NUL, SHALL not be listed.
 - **WHEN** the store lists one name as both an object and a prefix
 - **THEN** the listing shows it once, as a folder
 
-#### Scenario: A bucket ignore file that is not valid UTF-8 hides its folder
+#### Scenario: A bucket ignore file that is not valid UTF-8 hides what is in its folder
 
 - **WHEN** a folder's ignore object is not valid UTF-8
-- **THEN** the folder is not listed and its files answer 404
+- **THEN** the folder is listed, it lists nothing, and its files answer 404
 
 #### Scenario: A bucket listing follows the store past its first page
 
@@ -235,12 +235,12 @@ with no fetch.
 
 ### Requirement: Listing cache
 
-The server SHALL keep each folder's listing and ignore rules and ask the store again only for
-what a write through SlimServe changed, or for an object a download or thumbnail found changed or
-gone in the bucket, with its folder's listing and, for a gone object, the folders above it. Other
-nodes get that drop like a write's. An open page SHALL show a write from its first update
-after it, SHALL add no request to the store, idle or after a write, and SHALL keep its rows
-while the store fails.
+The server SHALL keep each folder's listing and ignore rules and ask the store again only for what
+a SlimServe write changed, or an object a download or thumbnail found changed or gone, with its
+folder's listing and, for a gone object, the folders above it. Other nodes drop it too. An open
+page SHALL show a write at its next update and keep its rows while the store fails. It SHALL add no
+request to the store while idle, and after a write SHALL read from the store only what the write
+dropped.
 
 #### Scenario: A listing read before a change is not served after it
 
@@ -250,12 +250,7 @@ while the store fails.
 #### Scenario: A fresh listing reads each folder's ignore object once
 
 - **WHEN** a folder is listed with nothing cached
-- **THEN** the store gets one read of each ignore object on its path and in its subfolders
-
-#### Scenario: The bucket gets both subfolders' ignore-object reads before it answers either
-
-- **WHEN** a folder with two subfolders is listed
-- **THEN** the bucket gets the read of each subfolder's ignore object before it answers either
+- **THEN** the store gets one read of each ignore object on its path
 
 #### Scenario: After an upload, another folder lists again with no request to the bucket
 
@@ -263,15 +258,16 @@ while the store fails.
 - **THEN** listing another folder shows its file, and looking that file up again finds it, with no
   request to the bucket
 
-#### Scenario: An upload asks the store again for its own folder's listing only
+#### Scenario: After an upload, only its own folder's listing is read from the store again
 
-- **WHEN** a writer uploads into a folder two levels down
-- **THEN** the store gets one listing request, for that folder alone, and none for its ancestors
+- **WHEN** a writer uploads into a folder two levels down, and each level is then listed
+- **THEN** the store gets one listing request, for that folder alone
 
-#### Scenario: A delete that empties an implicit folder leaves it absent with no further request
+#### Scenario: A delete that empties an implicit folder leaves it absent
 
 - **WHEN** a writer deletes the last file of a folder that has no marker
-- **THEN** its parent no longer lists the folder, with no further request to the store
+- **THEN** its parent no longer lists the folder
+- **AND** the folder answers 404
 
 #### Scenario: A folder emptied just before an upload into it lists again once the upload lands
 
@@ -283,12 +279,13 @@ while the store fails.
 - **WHEN** a name under a folder was looked up and missing, and a folder is moved there
 - **THEN** that name resolves to the moved file
 
-#### Scenario: After an upload wakes a page, its first listing shows the new file with no request to the bucket
+#### Scenario: After an upload wakes a page, its first listing reads the folder from the bucket once and shows the new file
 
 - **WHEN** a writer uploads into a folder an open page shows
-- **THEN** the store gets that folder's listing request before the page is woken
-- **AND** the first listing after the wake shows the new file and the old one, with no request to
-  the bucket
+- **THEN** the page is woken
+- **AND** its first listing after the wake sends one listing request for that folder and shows the
+  new file and the old one
+- **AND** a second listing sends none
 
 #### Scenario: A burst of uploads into one folder gets one listing request, and the open page shows all three
 
@@ -301,11 +298,11 @@ while the store fails.
 - **THEN** the server keeps serving, and the next listing of that folder asks the store again and
   shows every file in it
 
-#### Scenario: An open bucket page shows a write and adds no request to the bucket
+#### Scenario: An open bucket page shows a write with one listing request to the bucket
 
 - **WHEN** a writer uploads into a folder an open page shows
 - **THEN** the page lists the new file
-- **AND** the bucket gets no request beyond those the write itself makes
+- **AND** the bucket gets one listing request for that folder beyond those the write itself makes
 
 #### Scenario: While a bucket page sits open and idle, the bucket gets no request
 

@@ -164,32 +164,7 @@ defmodule SlimServe.S3StorageTest do
       reads =
         for {:s3_request, :get, key, _query} <- flush_requests(), String.ends_with?(key, ".slimserveignore"), do: key
 
-      assert Enum.frequencies(reads) == %{
-               ".slimserveignore" => 1,
-               "d/.slimserveignore" => 1,
-               "d/sub/.slimserveignore" => 1
-             }
-    end
-
-    test "Scenario: The bucket gets both subfolders' ignore-object reads before it answers either" do
-      waiting = start_supervised!({Agent, fn -> [] end})
-
-      endpoint =
-        S3.proxy(fn %{method: method, path: path} ->
-          if method == "GET" and String.match?(path, ~r{/d/s[12]/\.slimserveignore$}) do
-            me = self()
-            arrived = Agent.get_and_update(waiting, &{[me | &1], [me | &1]})
-            if length(arrived) == 2, do: Enum.each(arrived, &send(&1, :go))
-            receive(do: (:go -> :pass), after: (5_000 -> {:respond, 500}))
-          else
-            :pass
-          end
-        end)
-
-      bucket = S3.serve(endpoint: endpoint)
-      for key <- ~w(d/s1/x.txt d/s2/y.txt), do: S3.put(bucket, key, "x")
-
-      assert {:ok, [%{name: "s1"}, %{name: "s2"}]} = Storage.list(["d"])
+      assert Enum.frequencies(reads) == %{".slimserveignore" => 1, "d/.slimserveignore" => 1}
     end
   end
 
@@ -214,24 +189,25 @@ defmodule SlimServe.S3StorageTest do
       assert {:ok, {:file, %{key: "b/y.txt"}}} = cached({:stat, "b/y.txt"})
     end
 
-    test "Scenario: An upload asks the store again for its own folder's listing only", %{tmp_dir: tmp_dir} do
+    test "Scenario: After an upload, only its own folder's listing is read from the store again", %{tmp_dir: tmp_dir} do
       bucket = S3.serve()
       S3.put(bucket, "a/b/f.txt", "f")
       for path <- [[], ["a"], ["a", "b"]], do: assert({:ok, [_entry]} = Storage.list(path))
       ancestors = for key <- [{:list, ""}, {:list, "a/"}, {:folder, "a"}, {:folder, "a/b"}], do: {key, cached(key)}
       assert Enum.all?(ancestors, &match?({_key, {:ok, _value}}, &1))
-      S3.watch_callers()
       :ok = Phoenix.PubSub.subscribe(SlimServe.PubSub, SlimServe.Root.topic("a/b"))
 
       assert upload(tmp_dir, ["a", "b"], "g.txt") == :ok
 
       assert_receive {:dir_changed, "a/b"}
-      metadata = Process.whereis(Metadata)
+      S3.watch_callers()
+      for path <- [[], ["a"], ["a", "b"]], do: assert({:ok, _entries} = Storage.list(path))
+      test = self()
 
       assert [{:get, "", query}] =
                for(
                  {:s3_call, callers, method, key, query} <- flush_calls(),
-                 metadata in callers,
+                 test in callers,
                  do: {method, key, query}
                )
 
@@ -239,7 +215,7 @@ defmodule SlimServe.S3StorageTest do
       assert ancestors == for({key, _value} <- ancestors, do: {key, cached(key)})
     end
 
-    test "Scenario: A delete that empties an implicit folder leaves it absent with no further request" do
+    test "Scenario: A delete that empties an implicit folder leaves it absent" do
       bucket = S3.serve()
       for key <- ~w(a/keep.txt a/b/f.txt), do: S3.put(bucket, key, "x")
       assert {:ok, [%{name: "b"}, %{name: "keep.txt"}]} = Storage.list(["a"])
@@ -251,12 +227,8 @@ defmodule SlimServe.S3StorageTest do
       assert Storage.delete(["a", "b"], "f.txt") == :ok
 
       assert_receive {:dir_changed, "a"}
-      assert {:ok, {:ok, {_objects, []}}} = cached({:list, "a/"})
-      assert cached({:folder, "a/b"}) == {:ok, {:ok, false}}
-      S3.watch_callers()
       assert {:ok, [%{name: "keep.txt"}]} = Storage.list(["a"])
-      test = self()
-      assert for({:s3_call, callers, _method, _key, _query} <- flush_calls(), test in callers, do: callers) == []
+      assert Storage.resolve(["a", "b"]) == :error
     end
 
     test "Scenario: A folder emptied just before an upload into it lists again once the upload lands", %{tmp_dir: tmp_dir} do
@@ -283,22 +255,23 @@ defmodule SlimServe.S3StorageTest do
       assert {:file, %{key: "dst/f.txt"}} = Storage.resolve(["dst", "f.txt"])
     end
 
-    test "Scenario: After an upload wakes a page, its first listing shows the new file with no request to the bucket", %{
-      tmp_dir: tmp_dir
-    } do
+    test "Scenario: After an upload wakes a page, its first listing reads the folder from the bucket once and shows the new file",
+         %{tmp_dir: tmp_dir} do
       bucket = S3.serve()
       S3.put(bucket, "a/x.txt", "x")
       assert {:ok, [_entry]} = Storage.list(["a"])
       :ok = Phoenix.PubSub.subscribe(SlimServe.PubSub, SlimServe.Root.topic("a"))
-      S3.watch_callers()
 
       assert upload(tmp_dir, ["a"], "n.txt") == :ok
 
-      metadata = Process.whereis(Metadata)
-      assert Enum.any?(until_woken("a"), &list_call?(&1, metadata, "a/"))
-      assert {:ok, [%{name: "n.txt"}, %{name: "x.txt"}]} = Storage.list(["a"])
+      assert_receive {:dir_changed, "a"}
+      S3.watch_callers()
       test = self()
-      assert for({:s3_call, callers, _method, _key, _query} <- flush_calls(), test in callers, do: callers) == []
+      assert {:ok, [%{name: "n.txt"}, %{name: "x.txt"}]} = Storage.list(["a"])
+      assert [call] = flush_calls()
+      assert list_call?(call, test, "a/")
+      assert {:ok, [%{name: "n.txt"}, %{name: "x.txt"}]} = Storage.list(["a"])
+      assert flush_calls() == []
     end
 
     test "Scenario: A burst of uploads into one folder gets one listing request, and the open page shows all three", %{
@@ -315,14 +288,18 @@ defmodule SlimServe.S3StorageTest do
       assert names |> Task.async_stream(&upload(tmp_dir, ["a"], &1)) |> Enum.to_list() == [ok: :ok, ok: :ok, ok: :ok]
 
       woken = until_woken("a")
-      refute_receive {:dir_changed, "a"}, 300
       await_page(view, &(hrefs(&1) == ["/a/n1.txt", "/a/n2.txt", "/a/n3.txt", "/a/x.txt"]))
       _ = :sys.get_state(view.pid)
       calls = woken ++ flush_calls()
 
       metadata = Process.whereis(Metadata)
-      assert Enum.count(calls, &list_call?(&1, metadata, "a/")) == 1
-      assert for({:s3_call, callers, method, key, _query} <- calls, view.pid in callers, do: {method, key}) == []
+
+      listings =
+        for {:s3_call, callers, :get, "", query} <- calls, {query[:prefix], query[:delimiter]} == {"a/", "/"}, do: callers
+
+      assert [callers] = listings
+      assert view.pid in callers
+      assert for({:s3_call, callers, _method, _key, _query} <- calls, metadata in callers, do: callers) == []
     end
 
     @tag capture_log: true
@@ -336,8 +313,8 @@ defmodule SlimServe.S3StorageTest do
       endpoint =
         S3.proxy(fn %{method: method, path: path} ->
           query = URI.decode_query(URI.parse(path).query || "")
-          refill? = method == "GET" and query["prefix"] == "a/" and query["delimiter"] == "/"
-          if refill? and Agent.get_and_update(malformed, &{&1, false}), do: {:respond, 200, body}, else: :pass
+          listing? = method == "GET" and query["prefix"] == "a/" and query["delimiter"] == "/"
+          if listing? and Agent.get_and_update(malformed, &{&1, false}), do: {:respond, 200, body}, else: :pass
         end)
 
       bucket = S3.serve(endpoint: endpoint)
@@ -350,6 +327,13 @@ defmodule SlimServe.S3StorageTest do
       assert upload(tmp_dir, ["a"], "n.txt") == :ok
 
       assert_receive {:dir_changed, "a"}
+
+      try do
+        Storage.list(["a"])
+      rescue
+        _ -> :ok
+      end
+
       refute Agent.get(malformed, & &1)
       assert Process.whereis(Metadata) == metadata
       assert :ets.info(Metadata) != :undefined
@@ -364,7 +348,10 @@ defmodule SlimServe.S3StorageTest do
     @describetag :s3
 
     @tag :tmp_dir
-    test "Scenario: An open bucket page shows a write and adds no request to the bucket", %{conn: conn, tmp_dir: tmp_dir} do
+    test "Scenario: An open bucket page shows a write with one listing request to the bucket", %{
+      conn: conn,
+      tmp_dir: tmp_dir
+    } do
       bucket = S3.serve()
       for key <- ~w(a/x.txt a/sub/y.txt z/w.txt), do: S3.put(bucket, key, "x")
       {:ok, view, _html} = live(conn, "/a")
@@ -374,7 +361,11 @@ defmodule SlimServe.S3StorageTest do
 
       await_page(view, &(hrefs(&1) == ["/a/sub", "/a/n.txt", "/a/x.txt"]))
       _ = :sys.get_state(view.pid)
-      assert for({:s3_call, callers, method, key, _query} <- flush_calls(), view.pid in callers, do: {method, key}) == []
+
+      assert [call] =
+               for({:s3_call, callers, _method, _key, _query} = call <- flush_calls(), view.pid in callers, do: call)
+
+      assert list_call?(call, view.pid, "a/")
     end
 
     test "Scenario: While a bucket page sits open and idle, the bucket gets no request", %{conn: conn} do

@@ -81,7 +81,7 @@ component is in the requested path or in the path a symlink resolves it to.
 
 The system SHALL neither list nor serve a path that a `.slimserveignore` on its ancestry ignores,
 or that lies under an ignored directory, by its requested or its resolved path. An unreadable or
-non-UTF-8 ignore file SHALL ignore its whole directory. Patterns are the gitignore subset `*`, `?`,
+non-UTF-8 ignore file SHALL ignore everything in its directory. Patterns are the gitignore subset `*`, `?`,
 `**`, a leading or inner `/` to anchor, a trailing `/` for directories and a leading `!` to negate,
 and the last match wins.
 
@@ -117,20 +117,22 @@ and the last match wins.
 - **WHEN** the root's ignore file holds `private/` and a symlink `pd` points to `private`
 - **THEN** a GET for `/pd/x.txt` answers 404
 
-#### Scenario: An ignore file that is not valid UTF-8 hides its whole directory
+#### Scenario: An ignore file that is not valid UTF-8 hides everything in its directory
 
 - **WHEN** `bad/.slimserveignore` holds bytes that are not valid UTF-8
-- **THEN** `/bad` and `/bad/x.txt` answer 404
+- **THEN** `/bad/x.txt` answers 404
+- **AND** `/bad` answers 200 and lists nothing
 
 #### Scenario: An ignore file that starts with a byte-order mark still applies
 
 - **WHEN** the root's ignore file starts with a UTF-8 byte-order mark and then holds `secret.txt`
 - **THEN** `/secret.txt` answers 404 and the root's listing does not link it
 
-#### Scenario: An unreadable ignore file hides its whole directory
+#### Scenario: An unreadable ignore file hides everything in its directory
 
 - **WHEN** `locked/.slimserveignore` exists and cannot be read
-- **THEN** `/locked` and `/locked/x.txt` answer 404
+- **THEN** `/locked/x.txt` answers 404
+- **AND** `/locked` answers 200 and lists nothing
 
 #### Scenario: A double star inside a name matches like a single star
 

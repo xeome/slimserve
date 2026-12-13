@@ -464,12 +464,13 @@ defmodule SlimServeWeb.BrowseTest do
       end
     end
 
-    test "Scenario: An ignore file that is not valid UTF-8 hides its whole directory", %{conn: conn, root: root} do
+    test "Scenario: An ignore file that is not valid UTF-8 hides everything in its directory", %{conn: conn, root: root} do
       plant(root, "bad/.slimserveignore", <<0xFF, "\n">>)
       plant(root, "bad/x.txt", "x")
 
       assert status(conn, "/bad/x.txt") == 404
-      assert status(conn, "/bad") == 404
+      assert status(conn, "/bad") == 200
+      assert hrefs(conn, "/bad") == []
     end
 
     test "Scenario: An ignore file that starts with a byte-order mark still applies", %{conn: conn, root: root} do
@@ -480,13 +481,14 @@ defmodule SlimServeWeb.BrowseTest do
       refute "/secret.txt" in hrefs(conn, "/")
     end
 
-    test "Scenario: An unreadable ignore file hides its whole directory", %{conn: conn, root: root} do
+    test "Scenario: An unreadable ignore file hides everything in its directory", %{conn: conn, root: root} do
       plant(root, "locked/.slimserveignore", "")
       plant(root, "locked/x.txt", "x")
       File.chmod!(Path.join(root, "locked/.slimserveignore"), 0o000)
 
       assert status(conn, "/locked/x.txt") == 404
-      assert status(conn, "/locked") == 404
+      assert status(conn, "/locked") == 200
+      assert hrefs(conn, "/locked") == []
     end
   end
 end

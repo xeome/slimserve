@@ -93,12 +93,16 @@ defmodule SlimServeWeb.S3IntegrationTest do
       assert html |> LazyHTML.from_fragment() |> LazyHTML.query("#entries .kind.dir") |> Enum.count() == 1
     end
 
-    test "Scenario: A bucket ignore file that is not valid UTF-8 hides its folder", %{conn: conn, bucket: bucket} do
+    test "Scenario: A bucket ignore file that is not valid UTF-8 hides what is in its folder", %{
+      conn: conn,
+      bucket: bucket
+    } do
       S3.put(bucket, "d/.slimserveignore", <<0xFF, 0xFE>>)
       S3.put(bucket, "d/x.txt", "x")
       S3.put(bucket, "y.txt", "y")
 
-      assert listed(conn, "/") == ["/y.txt"]
+      assert listed(conn, "/") == ["/d", "/y.txt"]
+      assert listed(conn, "/d") == []
       assert conn |> get("/d/x.txt") |> response(404)
     end
   end

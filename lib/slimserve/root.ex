@@ -9,8 +9,8 @@ defmodule SlimServe.Root do
 
   @doc """
   Answers `:error` for a path that leaves the root, has a component that starts with "." or
-  is not valid UTF-8, is ignored by a `.slimserveignore` file, does not exist, or is a file this process cannot
-  read. The answer never says which.
+  is not valid UTF-8, is ignored by a `.slimserveignore` file, does not exist, is a file this process cannot
+  read, or is a directory it can neither read nor write. The answer never says which.
   """
   @spec resolve(Path.t(), [String.t()], rules_at: Ignore.rules_at()) :: {:dir, Path.t()} | {:file, Path.t()} | :error
   def resolve(root, segments, opts \\ [])
@@ -26,8 +26,7 @@ defmodule SlimServe.Root do
          {:ok, %File.Stat{type: type, access: access}} <- File.stat(path),
          false <- Enum.any?(Enum.uniq([segments, resolved]), &Ignore.ignored?(root, &1, opts)) do
       case type do
-        :directory -> {:dir, path}
-        # An unreadable directory needs no rule: its ignore file cannot be read, so Ignore hides it.
+        :directory when access != :none -> {:dir, path}
         :regular when access in [:read, :read_write] -> {:file, path}
         _ -> :error
       end

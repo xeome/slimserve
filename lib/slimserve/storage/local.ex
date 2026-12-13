@@ -156,12 +156,16 @@ defmodule SlimServe.Storage.Local do
   # Ignore patterns are relative to their ignore file, so a moved folder could reveal an entry one
   # hides at its current path. Dot-names stay hidden anywhere, so they are not looked at.
   # src is never the root itself, whose relative path would be ".": source/2 takes one plain name.
+  # A folder below src whose ignore file cannot be read may hide anything in it.
   defp hidden_inside?(src, requested) do
     root = root()
     resolved = Path.split(Path.relative_to(src, root))
 
-    Enum.any?(visible_names(src), fn rel ->
-      Enum.any?(Enum.uniq([requested ++ rel, resolved ++ rel]), &Ignore.ignored?(root, &1))
+    Ignore.memo(root, fn rules_at ->
+      Enum.any?(visible_names(src), fn rel ->
+        rules_at.(resolved ++ rel) == :unreadable or
+          Enum.any?(Enum.uniq([requested ++ rel, resolved ++ rel]), &Ignore.ignored?(root, &1, rules_at: rules_at))
+      end)
     end)
   end
 

@@ -16,8 +16,8 @@ defmodule SlimServe.Ignore do
   Whether the path `segments` under `root`, or any directory above it, is ignored.
 
   A file under an ignored directory stays ignored whatever a `!` pattern says, as in
-  gitignore. An ignore file that exists but cannot be read hides its directory and
-  everything under it. `dir?: true` says the last name is a folder even though it does not exist
+  gitignore. An ignore file that exists but cannot be read hides everything in its directory,
+  but not the directory itself. `dir?: true` says the last name is a folder even though it does not exist
   yet, as for a folder about to be made.
   """
   @spec ignored?(Path.t(), [String.t()], dir?: boolean(), rules_at: rules_at()) :: boolean()
@@ -66,7 +66,7 @@ defmodule SlimServe.Ignore do
   @spec ignored_by?(rules_at(), [String.t()], boolean()) :: boolean()
   def ignored_by?(rules_at, segments, dir?), do: walk(rules_at, [], segments, [], dir?)
 
-  defp walk(rules_at, here, [], _layers, dir?), do: dir? and rules_at.(here) == :unreadable
+  defp walk(_rules_at, _here, [], _layers, _dir?), do: false
 
   defp walk(rules_at, here, [name | rest], layers, dir?) do
     case rules_at.(here) do

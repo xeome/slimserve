@@ -322,13 +322,28 @@ defmodule SlimServeWeb.ListingWriteTest do
       writer: writer,
       root: root
     } do
-      File.write!(Path.join(root, ".slimserveignore"), "/a/deep/secret.txt\n")
+      File.write!(Path.join(root, ".slimserveignore"), "/a/deep/secret.txt\n/proj/sub/secret.txt\n")
       File.mkdir_p!(Path.join(root, "a/deep"))
       File.write!(Path.join(root, "a/deep/secret.txt"), "s")
+      locked = Path.join(root, "proj/sub")
+      File.mkdir_p!(locked)
+      File.write!(Path.join(locked, "secret.txt"), "s")
       {:ok, view, _html} = live(writer, "/")
       before = tree(root)
 
       rename(view, "a", "b")
+      assert tree(root) == before
+
+      File.chmod!(locked, 0o000)
+
+      on_exit(fn ->
+        File.chmod(locked, 0o755)
+        File.chmod(Path.join(root, "moved/sub"), 0o755)
+      end)
+
+      rename(view, "proj", "moved")
+      assert File.dir?(locked)
+      File.chmod!(locked, 0o755)
       assert tree(root) == before
     end
 

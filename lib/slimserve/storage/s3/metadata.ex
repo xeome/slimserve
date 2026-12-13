@@ -1,9 +1,8 @@
 defmodule SlimServe.Storage.S3.Metadata do
   @moduledoc """
   SlimServe is the bucket's only writer, so an entry lives until a write changes its path; the
-  expiry is a backstop for a change a node never heard. A node wakes its own open pages only after
-  the burst's refill worker has exited, so a woken page reads the refilled entry or a miss, never an
-  entry the change made stale.
+  expiry is a backstop for a change a node never heard. A node wakes its own open pages after the
+  clear has deleted the dropped entries, so a woken page reads a miss or a fill made after the clear.
 
   A fill that read the store before a clear must not land after it. The clear bumps a generation
   first and deletes second; a fill inserts first and checks the generation second, and takes its
@@ -12,15 +11,12 @@ defmodule SlimServe.Storage.S3.Metadata do
   use GenServer
 
   alias SlimServe.Root
-  alias SlimServe.Storage.S3
 
   require Logger
 
   @table __MODULE__
   @ttl_ms 600_000
   @sweep_ms 60_000
-  # As the page's own re-list, so a multi-file upload fills its folder once.
-  @burst_ms 100
   @topic "s3:changes"
 
   @doc "The topic every open S3 page subscribes to beside its folder's, for `{:tree_changed, rel}`."
@@ -68,34 +64,25 @@ defmodule SlimServe.Storage.S3.Metadata do
 
   @impl true
   def init(nil) do
-    # A fill runs in a linked task and parses what the provider sent, so its crash is a message here.
-    Process.flag(:trap_exit, true)
     :ets.new(@table, [:named_table, :public, read_concurrency: true])
     :ets.insert(@table, {:generation, 0})
     :ok = Phoenix.PubSub.subscribe(SlimServe.PubSub, @topic)
     Process.send_after(self(), :sweep, @sweep_ms)
-    {:ok, %{burst: nil, filling: %{}, warned?: false}}
+    {:ok, %{warned?: false}}
   end
 
   @impl true
   def handle_call({:changed, _added, _removed, _trees} = change, _from, state) do
     :ok = Phoenix.PubSub.broadcast_from(SlimServe.PubSub, self(), @topic, change)
-    {:reply, :ok, clear(change, state)}
+    clear(change)
+    {:reply, :ok, state}
   end
 
   @impl true
   def handle_info({:changed, added, removed, trees} = change, state)
-      when is_list(added) and is_list(removed) and is_list(trees), do: {:noreply, clear(change, state)}
-
-  def handle_info(:fill, %{burst: {keys, wake}} = state) do
-    {:ok, pid} = Task.start_link(fn -> keys |> Task.async_stream(&S3.refill/1, timeout: :infinity) |> Stream.run() end)
-    {:noreply, %{state | burst: nil, filling: Map.put(state.filling, pid, wake)}}
-  end
-
-  def handle_info({:EXIT, pid, _reason}, %{filling: filling} = state) when is_map_key(filling, pid) do
-    {wake, filling} = Map.pop!(filling, pid)
-    for {topic, message} <- Enum.uniq(wake), do: Phoenix.PubSub.local_broadcast(SlimServe.PubSub, topic, message)
-    {:noreply, %{state | filling: filling}}
+      when is_list(added) and is_list(removed) and is_list(trees) do
+    clear(change)
+    {:noreply, state}
   end
 
   def handle_info(:sweep, state) do
@@ -118,7 +105,7 @@ defmodule SlimServe.Storage.S3.Metadata do
     {:noreply, %{state | warned?: true}}
   end
 
-  defp clear({:changed, added, removed, trees}, state) do
+  defp clear({:changed, added, removed, trees}) do
     :ets.update_counter(@table, :generation, 1)
     paths = added ++ removed
     names = Enum.map(paths, &Enum.join(&1, "/"))
@@ -126,9 +113,7 @@ defmodule SlimServe.Storage.S3.Metadata do
     # shortcut: scans every entry per change; past ~100k entries, select each kind's path range in an ordered_set.
     under = for key <- :ets.select(@table, [{{:"$1", :_, :_}, [], [:"$1"]}]), under_any?(key, names), do: key
     keys = Enum.uniq(under ++ Enum.flat_map(added, &appeared/1) ++ Enum.flat_map(removed, &vanished/1))
-    cleared = for key <- keys, :ets.take(@table, key) != [], do: key
-
-    fill = for key <- cleared, elem(key, 0) in [:list, :folder], not under_any?(key, names), do: key
+    for key <- keys, do: :ets.delete(@table, key)
 
     dirs = for path <- paths, n <- 0..(length(path) - 1)//1, uniq: true, do: path |> Enum.take(n) |> Enum.join("/")
 
@@ -136,13 +121,7 @@ defmodule SlimServe.Storage.S3.Metadata do
       for(dir <- dirs, do: {Root.topic(dir), {:dir_changed, dir}}) ++
         for tree <- trees, do: {tree_topic(), {:tree_changed, Enum.join(tree, "/")}}
 
-    {keys, waking} = state.burst || burst()
-    %{state | burst: {MapSet.union(keys, MapSet.new(fill)), waking ++ wake}}
-  end
-
-  defp burst do
-    Process.send_after(self(), :fill, @burst_ms)
-    {MapSet.new(), []}
+    for {topic, message} <- Enum.uniq(wake), do: Phoenix.PubSub.local_broadcast(SlimServe.PubSub, topic, message)
   end
 
   defp under_any?({_kind, name}, paths), do: Enum.any?(paths, &(name == &1 or String.starts_with?(name, &1 <> "/")))
