@@ -234,14 +234,29 @@ defmodule SlimServeWeb.S3IntegrationTest do
       assert S3.objects(bucket) == %{}
     end
 
-    test "Scenario: A folder holding only empty folders is deleted only after the bar", %{writer: writer, bucket: bucket} do
+    test "Scenario: A folder holding only empty folders is deleted at once", %{writer: writer, bucket: bucket} do
       S3.put(bucket, "sub/", "")
       S3.put(bucket, "sub/deep/", "")
       {:ok, view, _html} = live(writer, "/")
 
       remove(view, "sub")
-      assert has_element?(view, "#confirm-delete")
-      assert S3.objects(bucket) == %{"sub/" => "", "sub/deep/" => ""}
+      refute has_element?(view, "#confirm-delete")
+      assert S3.objects(bucket) == %{}
+    end
+
+    test "a bucket folder whose files all went after the bar opened is deleted at once on confirm",
+         %{writer: writer, bucket: bucket} do
+      S3.put(bucket, "sub/", "")
+      S3.put(bucket, "sub/x.txt", "x")
+      {:ok, view, _html} = live(writer, "/")
+      remove(view, "sub")
+      assert has_element?(view, "#confirm-delete[data-count='1']")
+
+      S3.delete(bucket, "sub/x.txt")
+      view |> element("#confirm-delete-yes") |> render_click()
+      refute has_element?(view, "#confirm-delete")
+      refute has_element?(view, "#flash-error")
+      assert S3.objects(bucket) == %{}
     end
 
     @tag :proxied

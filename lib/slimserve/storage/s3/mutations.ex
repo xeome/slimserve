@@ -99,15 +99,15 @@ defmodule SlimServe.Storage.S3.Mutations do
         announce(delete_key(object.key, object.etag), [], [path], [])
 
       {:dir, prefix} ->
-        with {:ok, {objects, []}} <- S3.keys(prefix, nil), do: delete_or_ask(objects, prefix, name, path)
+        with {:ok, {objects, []}} <- S3.keys(prefix, nil), do: delete_or_ask(objects, name, path)
 
       _ ->
         :error
     end
   end
 
-  defp delete_or_ask(objects, prefix, name, path) do
-    if Enum.all?(objects, &(&1.key == prefix)),
+  defp delete_or_ask(objects, name, path) do
+    if Enum.all?(objects, &slash?(&1.key)),
       do: delete_all(objects, path),
       else: {:confirm, confirm(name, objects)}
   end
@@ -119,7 +119,7 @@ defmodule SlimServe.Storage.S3.Mutations do
          {:ok, {objects, []}} <- S3.keys(prefix, nil) do
       case confirm(name, objects) do
         ^asked -> delete_all(objects, path)
-        now -> {:confirm, now}
+        _changed -> delete_or_ask(objects, name, path)
       end
     else
       _ -> :error

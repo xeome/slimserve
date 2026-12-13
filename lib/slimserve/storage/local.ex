@@ -94,11 +94,7 @@ defmodule SlimServe.Storage.Local do
   def delete(segments, name) do
     case source(segments, name) do
       {:ok, abs, _followed_kind, :directory} ->
-        case {:file.list_dir_all(abs), confirm(name, abs)} do
-          {{:ok, []}, _confirm} -> result(File.rmdir(abs))
-          {{:ok, _names}, %{} = confirm} -> {:confirm, confirm}
-          _error -> :error
-        end
+        delete_dir(name, abs)
 
       {:ok, abs, _followed_kind, _lstat_type} ->
         result(File.rm(abs))
@@ -111,23 +107,41 @@ defmodule SlimServe.Storage.Local do
   # File.rm_rf/1 removes a link inside the tree without following it.
   @impl true
   def confirm_delete(segments, name, asked) do
-    with {:ok, abs, _followed_kind, :directory} <- source(segments, name),
-         now = confirm(name, abs),
-         ^asked <- now,
-         {:ok, _removed} <- File.rm_rf(abs) do
-      :ok
-    else
-      %{} = now -> {:confirm, now}
-      _error -> :error
+    case source(segments, name) do
+      {:ok, abs, _followed_kind, :directory} -> confirm_dir(name, abs, asked)
+      _ -> :error
     end
   end
 
   defp result(:ok), do: :ok
   defp result(_refused), do: :error
 
-  defp confirm(name, abs) do
+  # rmdir refuses a folder a file landed in after the walk: it is what keeps a file written after
+  # the count, so this walk must not become File.rm_rf.
+  defp delete_dir(name, abs) do
+    case walk(abs) do
+      {:ok, 0, dirs} -> if Enum.all?(dirs ++ [abs], &(File.rmdir(&1) == :ok)), do: :ok, else: ask(confirm(name, abs))
+      walked -> ask(confirm(name, abs, walked))
+    end
+  end
+
+  defp confirm_dir(name, abs, asked) do
+    case confirm(name, abs) do
+      ^asked -> result(with({:ok, _removed} <- File.rm_rf(abs), do: :ok))
+      _changed -> delete_dir(name, abs)
+    end
+  end
+
+  defp ask(%{count: count} = confirm) when count > 0, do: {:confirm, confirm}
+  defp ask(_empty_or_unreadable), do: :error
+
+  defp confirm(name, abs, walked \\ nil) do
     with {:ok, %File.Stat{type: :directory, inode: inode}} <- File.lstat(abs),
-         do: %{name: name, count: count_files(abs), inode: inode}
+         {:ok, count, _dirs} <- walked || walk(abs) do
+      %{name: name, count: count, inode: inode}
+    else
+      _ -> :error
+    end
   end
 
   # A file moves by a hard link, which refuses an existing name; File.rename/2 has no such flag.
@@ -159,25 +173,30 @@ defmodule SlimServe.Storage.Local do
 
   defp below(path), do: if(directory?(path), do: visible_names(path), else: [])
 
-  # Because the delete takes them all, names that are not UTF-8 included.
-  defp count_files(dir) do
-    for name <- raw_ls(dir), path = Path.join(dir, name), reduce: 0 do
-      n -> if directory?(path), do: n + count_files(path), else: n + 1
+  # folders deepest first.
+  # Unlike File.ls/1, keeps names that are not UTF-8, which the delete takes too.
+  defp walk(dir) do
+    case :file.list_dir_all(dir) do
+      {:ok, names} -> Enum.reduce_while(names, {:ok, 0, []}, &walk_entry(Path.join(dir, &1), &2))
+      {:error, _reason} -> :error
     end
   end
+
+  defp walk_entry(path, {:ok, n, dirs}) do
+    case File.lstat(path) do
+      {:ok, %File.Stat{type: :directory}} -> add(walk(path), n, [path | dirs])
+      {:ok, _stat} -> {:cont, {:ok, n + 1, dirs}}
+      {:error, _reason} -> {:halt, :error}
+    end
+  end
+
+  defp add({:ok, files, below}, n, dirs), do: {:cont, {:ok, n + files, below ++ dirs}}
+  defp add(:error, _n, _dirs), do: {:halt, :error}
 
   defp directory?(path), do: match?({:ok, %File.Stat{type: :directory}}, File.lstat(path))
 
   defp ls(dir) do
     case File.ls(dir) do
-      {:ok, names} -> names
-      {:error, _reason} -> []
-    end
-  end
-
-  # Unlike File.ls/1, keeps names that are not valid UTF-8.
-  defp raw_ls(dir) do
-    case :file.list_dir_all(dir) do
       {:ok, names} -> names
       {:error, _reason} -> []
     end

@@ -125,9 +125,7 @@ A server SHALL refuse to boot when the write password equals the viewer password
 
 With write rights, a listing SHALL upload files, create a folder, rename or move an entry to a
 path from the root, and delete a file, a link (never its target) or a folder with everything in
-it. A folder that holds files SHALL go only after a confirm bar that counts them, names that are
-not valid UTF-8 included. The bar SHALL ask again when the folder or its count changed. Other open
-pages SHALL update through the live listing.
+it (see Folder deletes). Other open pages SHALL update through the live listing.
 Without write rights every write event SHALL be refused.
 
 #### Scenario: A writer uploads, makes a folder, moves a file there and back and deletes it, and another page follows
@@ -179,39 +177,6 @@ Without write rights every write event SHALL be refused.
 - **WHEN** a writer deletes a link to a folder and a link to a file
 - **THEN** both links are gone and their targets stay whole
 
-#### Scenario: Deleting an empty folder removes it at once
-
-- **WHEN** a writer deletes an empty folder
-- **THEN** it is gone with no confirm bar
-
-#### Scenario: A folder with files is deleted only after the confirm bar that counts them
-
-- **WHEN** a writer deletes a folder that holds two files, one of them a dot-file in a subfolder
-- **THEN** a confirm bar counts 2 files and the folder stays
-- **AND** cancel keeps the folder, and confirming deletes it
-
-#### Scenario: A folder holding only a name that is not valid UTF-8 is deleted after the confirm bar that counts it
-
-- **WHEN** a writer deletes a folder whose only entry is `bad-\xFF.txt`
-- **THEN** a confirm bar counts 1 file and the folder stays
-- **AND** confirming deletes it
-
-#### Scenario: A folder that gained a file after the confirm bar opened stays, and the bar counts again
-
-- **WHEN** a file is added to a folder after its confirm bar opened, and the writer confirms
-- **THEN** the folder stays and the bar asks again with the new count
-
-#### Scenario: A folder replaced by another of the same count after the confirm bar opened stays
-
-- **WHEN** a folder is replaced by another with the same count after its confirm bar opened, and
-  the writer confirms
-- **THEN** the new folder stays
-
-#### Scenario: Deleting a folder that links out of the root leaves the outside folder whole
-
-- **WHEN** a writer deletes a folder that holds a link to a folder outside the root
-- **THEN** the folder is gone and the outside folder keeps its files
-
 #### Scenario: Without write rights every event leaves the disk unchanged, and the write UI is absent
 
 - **WHEN** a guest sends every write event, each on a page of its own
@@ -253,11 +218,68 @@ Without write rights every write event SHALL be refused.
 - **WHEN** a writer with one row selected opens Move to… from another row's menu and moves it
 - **THEN** the selection and inspector stay on the first row, and only the other row's file moves
 
+### Requirement: Folder deletes
+
+With write rights, a folder that holds files SHALL go only after a confirm bar that counts them,
+names that are not valid UTF-8 included. While the folder still holds files, the bar SHALL ask
+again when the folder or its count changed. A folder that holds no files, even if it holds folders,
+SHALL go at once. A folder the server cannot fully read SHALL NOT be deleted, and the delete SHALL
+report a failure.
+
+#### Scenario: A folder whose files all went while the bar was open is deleted on confirm
+
+- **WHEN** a writer opens the delete bar for a folder holding one file, and that file is deleted
+  before the writer confirms
+- **THEN** the confirm deletes the folder, no bar shows again, and no failure is reported
+
+#### Scenario: Deleting an empty folder removes it at once
+
+- **WHEN** a writer deletes an empty folder
+- **THEN** it is gone with no confirm bar
+
+#### Scenario: A folder holding only empty folders is deleted at once
+
+- **WHEN** a writer deletes `sub/`, which holds `a/` and `a/b/` and no files
+- **THEN** `sub/` is gone with no confirm bar
+
+#### Scenario: A folder holding a subfolder the server cannot read is not deleted
+
+- **WHEN** a writer deletes `sub/`, which holds `x.txt` and `locked/`, a folder the server cannot list
+- **THEN** the delete reports a failure with no confirm bar, and `x.txt` and `locked/` stay
+
+#### Scenario: A folder with files is deleted only after the confirm bar that counts them
+
+- **WHEN** a writer deletes a folder that holds two files, one of them a dot-file in a subfolder
+- **THEN** a confirm bar counts 2 files and the folder stays
+- **AND** cancel keeps the folder, and confirming deletes it
+
+#### Scenario: A folder holding only a name that is not valid UTF-8 is deleted after the confirm bar that counts it
+
+- **WHEN** a writer deletes a folder whose only entry is `bad-\xFF.txt`
+- **THEN** a confirm bar counts 1 file and the folder stays
+- **AND** confirming deletes it
+
+#### Scenario: A folder that gained a file after the confirm bar opened stays, and the bar counts again
+
+- **WHEN** a file is added to a folder after its confirm bar opened, and the writer confirms
+- **THEN** the folder stays and the bar asks again with the new count
+
+#### Scenario: A folder replaced by another of the same count after the confirm bar opened stays
+
+- **WHEN** a folder is replaced by another with the same count after its confirm bar opened, and
+  the writer confirms
+- **THEN** the new folder stays
+
+#### Scenario: Deleting a folder that links out of the root leaves the outside folder whole
+
+- **WHEN** a writer deletes a folder that holds a link to a folder outside the root
+- **THEN** the folder is gone and the outside folder keeps its files
+
 ### Requirement: Write shortcuts
 
 With write rights, a row dropped on a sidebar folder SHALL move there. With an entry selected, F2
 SHALL focus the inspector's name field, M SHALL open the folder picker, and the Delete key SHALL
-delete the selection as its Delete button does: a file at once, and a folder with entries after
+delete the selection as its Delete button does: a file at once, and a folder with files after
 the confirm bar.
 
 #### Scenario: Keys rename and move the selection

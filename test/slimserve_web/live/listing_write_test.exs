@@ -355,6 +355,65 @@ defmodule SlimServeWeb.ListingWriteTest do
       refute File.exists?(Path.join(root, "sub"))
     end
 
+    test "Scenario: A folder holding only empty folders is deleted at once", %{writer: writer, root: root} do
+      assert :file.native_name_encoding() == :utf8
+      File.mkdir_p!(Path.join(root, "sub/a/b"))
+      File.mkdir_p!(Path.join(root, "sub/bad-" <> <<0xFF>>))
+      {:ok, view, _html} = live(writer, "/")
+
+      remove(view, "sub")
+      refute has_element?(view, "#confirm-delete")
+      refute File.exists?(Path.join(root, "sub"))
+    end
+
+    test "Scenario: A folder holding a subfolder the server cannot read is not deleted", %{writer: writer, root: root} do
+      locked = Path.join(root, "sub/locked")
+      File.mkdir_p!(locked)
+      File.write!(Path.join(root, "sub/x.txt"), "x")
+      File.write!(Path.join(locked, "y.txt"), "y")
+      {:ok, view, _html} = live(writer, "/")
+      File.chmod!(locked, 0o000)
+      on_exit(fn -> File.chmod(locked, 0o755) end)
+
+      remove(view, "sub")
+      refute has_element?(view, "#confirm-delete")
+      assert has_element?(view, "#flash-error")
+      assert File.read!(Path.join(root, "sub/x.txt")) == "x"
+      assert File.dir?(locked)
+    end
+
+    test "a folder with no files whose empty folder cannot be removed reports a failure, not a bar of 0 files", %{
+      writer: writer,
+      root: root
+    } do
+      sub = Path.join(root, "sub")
+      File.mkdir_p!(Path.join(sub, "a"))
+      {:ok, view, _html} = live(writer, "/")
+      File.chmod!(sub, 0o555)
+      on_exit(fn -> File.chmod(sub, 0o755) end)
+
+      remove(view, "sub")
+      refute has_element?(view, "#confirm-delete")
+      assert has_element?(view, "#flash-error")
+      assert File.dir?(Path.join(sub, "a"))
+    end
+
+    test "a folder holding a subfolder the server can list but not search reports a failure", %{
+      writer: writer,
+      root: root
+    } do
+      r = Path.join(root, "sub/r")
+      File.mkdir_p!(Path.join(r, "e"))
+      {:ok, view, _html} = live(writer, "/")
+      File.chmod!(r, 0o444)
+      on_exit(fn -> File.chmod(r, 0o755) end)
+
+      remove(view, "sub")
+      refute has_element?(view, "#confirm-delete")
+      assert has_element?(view, "#flash-error")
+      assert File.dir?(r)
+    end
+
     test "Scenario: A folder with files is deleted only after the confirm bar that counts them", %{
       writer: writer,
       root: root
@@ -415,6 +474,22 @@ defmodule SlimServeWeb.ListingWriteTest do
       view |> element("#confirm-delete-yes") |> render_click()
       assert File.read(Path.join(root, "sub/y.txt")) == {:ok, "y"}
       assert has_element?(view, "#confirm-delete[data-count='2']")
+    end
+
+    test "Scenario: A folder whose files all went while the bar was open is deleted on confirm", %{
+      writer: writer,
+      root: root
+    } do
+      File.write!(Path.join(root, "sub/x.txt"), "x")
+      {:ok, view, _html} = live(writer, "/")
+      remove(view, "sub")
+      assert has_element?(view, "#confirm-delete[data-count='1']")
+
+      File.rm!(Path.join(root, "sub/x.txt"))
+      view |> element("#confirm-delete-yes") |> render_click()
+      refute has_element?(view, "#confirm-delete")
+      refute has_element?(view, "#flash-error")
+      refute File.exists?(Path.join(root, "sub"))
     end
 
     test "Scenario: A folder replaced by another of the same count after the confirm bar opened stays", %{

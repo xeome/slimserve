@@ -106,9 +106,12 @@ An upload is copied to a `.upload-<random>` name in the target folder, hard-link
 the temporary name removed: a dot name is never served, and a hard link refuses an existing name,
 so an upload never overwrites. A file moves the same way, by a hard link and a remove; a folder moves
 by `File.rename/2`. So the root must support hard links: on exFAT and some SMB mounts uploads and
-file moves are refused. A folder delete uses `File.rm_rf/1`, which removes links inside the tree
-without following them. No write broadcasts: `SlimServe.Watcher` sees each change and tells the
-open listings, the writer's too.
+file moves are refused. A folder with no files is removed with `File.rmdir/1`, its empty folders
+first, so a file that lands meanwhile makes the rmdir refuse. A confirmed folder delete uses
+`File.rm_rf/1`, which removes links inside the tree without following them; a confirm whose folder
+changed since the bar opened (its count, or on local storage its inode, or on S3 a key or ETag) is
+taken as a new delete, so a folder left with no files goes at once. No write broadcasts:
+`SlimServe.Watcher` sees each change and tells the open listings, the writer's too.
 
 Assets: `assets/css/app.css` (Tailwind v4 plus the graphite tokens and components) and
 `assets/js/app.js` are built by the `tailwind` and `esbuild` Mix tasks into `priv/static/assets`.

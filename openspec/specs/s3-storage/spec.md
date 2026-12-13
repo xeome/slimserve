@@ -421,10 +421,10 @@ part-way SHALL say so and leave what it did.
 - **AND** a file added before the confirm makes the bar ask again with 3, and a second confirm
   deletes everything
 
-#### Scenario: A folder holding only empty folders is deleted only after the bar
+#### Scenario: A folder holding only empty folders is deleted at once
 
-- **WHEN** a writer deletes a folder that holds only empty folders
-- **THEN** a confirm bar shows and the bucket is unchanged
+- **WHEN** a writer deletes `sub/`, whose only keys are `sub/` and `sub/deep/`
+- **THEN** both keys leave the bucket with no confirm bar
 
 #### Scenario: A folder delete that fails for one key reports a partial outcome and keeps that key
 
