@@ -346,9 +346,10 @@ known MIME type.
 
 A write SHALL be refused when it names a dot-file, a name with a "/", an empty or non-UTF-8 name,
 an ignored name by its requested or resolved path, a path outside the root or under a hidden or
-ignored folder, or an existing name. A folder whose subtree holds an entry an ignore pattern hides
-at its current path SHALL not move, and a folder SHALL not move into itself. On local storage, an
-empty folder made at the same moment as a folder move or rename onto its name can be replaced.
+ignored folder, or an existing name. No folder SHALL move into itself. A folder the server cannot
+list, or whose subtree holds one or an entry an ignore pattern hides at its current path, SHALL not
+move. On local storage, an empty folder made just as a folder move or rename onto its name can be
+replaced.
 
 #### Scenario: A write path that climbs out, hides a slash, or names a hidden or ignored entry is refused
 
@@ -388,6 +389,16 @@ empty folder made at the same moment as a folder move or rename onto its name ca
 
 - **WHEN** a writer renames a folder that holds a file an anchored ignore pattern hides
 - **THEN** the folder does not move, so the file is not revealed at a new path
+
+#### Scenario: A folder the server cannot list does not move
+
+- **WHEN** a writer renames `drop`, which holds a file and has mode `-wx`
+- **THEN** `drop` does not move
+
+#### Scenario: A folder that holds a subfolder the server cannot list does not move
+
+- **WHEN** a writer renames `proj`, whose subfolder `sub` holds a file and has mode `-wx`
+- **THEN** `proj` does not move
 
 #### Scenario: A new name in the root or in a folder is written at that name
 

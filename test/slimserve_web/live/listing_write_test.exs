@@ -347,6 +347,49 @@ defmodule SlimServeWeb.ListingWriteTest do
       assert tree(root) == before
     end
 
+    test "Scenario: A folder the server cannot list does not move", %{writer: writer, root: root} do
+      drop = Path.join(root, "drop")
+      File.mkdir_p!(drop)
+      File.write!(Path.join(drop, "secret.txt"), "s")
+      {:ok, view, _html} = live(writer, "/")
+      before = tree(root)
+
+      on_exit(fn ->
+        File.chmod(drop, 0o755)
+        File.chmod(Path.join(root, "other"), 0o755)
+      end)
+
+      File.chmod!(drop, 0o300)
+      rename(view, "drop", "other")
+      assert File.dir?(drop)
+      File.chmod!(drop, 0o755)
+      assert tree(root) == before
+    end
+
+    test "Scenario: A folder that holds a subfolder the server cannot list does not move", %{
+      writer: writer,
+      root: root
+    } do
+      locked = Path.join(root, "proj/sub")
+      File.mkdir_p!(locked)
+      File.write!(Path.join(locked, "f.txt"), "f")
+      {:ok, view, _html} = live(writer, "/")
+      before = tree(root)
+
+      on_exit(fn ->
+        File.chmod(locked, 0o755)
+        File.chmod(Path.join(root, "moved/sub"), 0o755)
+      end)
+
+      for mode <- [0o100, 0o300] do
+        File.chmod!(locked, mode)
+        rename(view, "proj", "moved")
+        assert File.dir?(locked)
+        File.chmod!(locked, 0o755)
+        assert tree(root) == before
+      end
+    end
+
     test "Scenario: Deleting a link to a file or a folder removes the link and leaves its target", %{
       writer: writer,
       root: root
