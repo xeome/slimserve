@@ -147,9 +147,10 @@ stop the start.
 
 #### Scenario: A put past the cap deletes the oldest thumbnails
 
-- **WHEN** storing a thumbnail takes the cache over its configured size
-- **THEN** the thumbnails with the oldest file times are deleted from disk until the cache is under it
-- **AND** the thumbnail just stored stays
+- **WHEN** the cap is 260 bytes, the cache holds thumbnails a and b of 100 bytes each, b has the
+  older file time, and a third, c, of 100 bytes is stored
+- **THEN** b is deleted from disk
+- **AND** a and c stay
 
 #### Scenario: A restart keeps the cache and its cap
 
@@ -164,8 +165,8 @@ stop the start.
 
 #### Scenario: A thumbnail is stored and read with its dimensions
 
-- **WHEN** a thumbnail is stored with its source's width and height
-- **THEN** a lookup returns the same bytes, and the source's width and height beside them
+- **WHEN** the thumbnail of a 640 × 480 picture is stored
+- **THEN** reading it back gives the same bytes and the size 640 × 480
 
 #### Scenario: A cache directory that cannot be made stops the start
 
