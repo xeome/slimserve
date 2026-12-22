@@ -18,10 +18,14 @@ defmodule SlimServe.Storage do
           thumb: String.t() | nil
         }
 
+  @typedoc "How many entries a folder's `list/1` shows, and whether one of them is a folder."
+  @type count :: %{count: non_neg_integer(), dirs?: boolean()}
+
   @type result :: :ok | :partial | :error
 
   @callback resolve([String.t()]) :: {:dir, term()} | {:file, Path.t() | map()} | :error | {:error, term()}
   @callback list([String.t()]) :: {:ok, [entry()]} | :error | {:error, term()}
+  @callback count([String.t()]) :: {:ok, count()} | :error | {:error, term()}
   @callback topics([String.t()]) :: [String.t()]
   @callback upload([String.t()], String.t(), Path.t()) :: result()
   @callback mkdir([String.t()], String.t()) :: result()
@@ -38,6 +42,9 @@ defmodule SlimServe.Storage do
 
   @spec list([String.t()]) :: {:ok, [entry()]} | :error | {:error, term()}
   def list(segments), do: backend().list(segments)
+
+  @spec count([String.t()]) :: {:ok, count()} | :error | {:error, term()}
+  def count(segments), do: backend().count(segments)
 
   @doc "The topics that carry this folder's `{:dir_changed, dir}` and `{:tree_changed, rel}` messages."
   @spec topics([String.t()]) :: [String.t()]

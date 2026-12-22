@@ -333,7 +333,8 @@ defmodule SlimServeWeb.ListingLive do
     tree = Map.reject(socket.assigns.tree, fn {path, _level} -> Enum.any?(gone, &below?(path, &1)) end)
     socket = assign(socket, tree: tree, expanded: Enum.filter(socket.assigns.expanded, &Map.has_key?(tree, &1)))
     socket = put_tree(socket)
-    {if(socket.assigns.counts == counts, do: socket, else: stream_entries(socket)), unread}
+    recounted = socket.assigns.counts
+    {restream(socket, &(&1.dir? and recounted[&1.name] != counts[&1.name])), unread}
   end
 
   defp level(socket, path, names, changed) do
@@ -450,20 +451,25 @@ defmodule SlimServeWeb.ListingLive do
   end
 
   defp select(socket, selected) do
-    old = socket.assigns.selected
+    names = for %{name: name} <- [socket.assigns.selected, selected], do: name
 
     socket
     |> assign(selected: selected, target: nil, rename_form: to_form(%{"name" => selected && selected.name}))
-    |> restream(old)
-    |> restream(selected)
+    |> restream(&(&1.name in names))
   end
 
-  defp restream(socket, nil), do: socket
+  # A reset not yet sent is built again: a second insert of a row would move it to the end of the page.
+  # LiveView has no public way to ask for one, so this reads its stream struct.
+  defp restream(socket, stale?) do
+    case Enum.filter(socket.assigns.raw, stale?) do
+      [] ->
+        socket
 
-  defp restream(socket, %{name: name}) do
-    case Enum.find(socket.assigns.raw, &(&1.name == name)) do
-      nil -> socket
-      entry -> stream_insert(socket, :entries, row(socket, entry), update_only: true)
+      _entries when socket.assigns.streams.entries.reset? ->
+        stream_entries(socket)
+
+      entries ->
+        Enum.reduce(entries, socket, &stream_insert(&2, :entries, row(&2, &1), update_only: true))
     end
   end
 

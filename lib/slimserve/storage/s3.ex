@@ -66,6 +66,11 @@ defmodule SlimServe.Storage.S3 do
     end
   end
 
+  @impl true
+  def count(segments) do
+    with {:ok, listed} <- list(segments), do: {:ok, %{count: length(listed), dirs?: Enum.any?(listed, & &1.dir?)}}
+  end
+
   def ignored?(segments, dir?, fresh?) when is_boolean(fresh?), do: ignored?(segments, dir?, &rules(&1, fresh?))
 
   def ignored?(segments, dir?, rules_at) do

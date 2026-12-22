@@ -58,6 +58,43 @@ defmodule SlimServe.Storage.Local do
     end
   end
 
+  @impl true
+  def count(segments), do: Ignore.memo(root(), &count(segments, &1))
+
+  defp count(segments, rules_at) do
+    with {:dir, dir} <- Root.resolve(root(), segments, rules_at: rules_at),
+         {:ok, names} <- File.ls(dir) do
+      # As "." the root would be a name of its own, which no negation in a catch-all ignore file matches.
+      resolved = dir |> Path.relative_to(root()) |> Path.split() |> List.delete(".")
+      parents = Enum.uniq([segments, resolved])
+      kinds = for name <- names, {kind, _abs} <- [resolve_in(dir, name, parents, rules_at)], do: kind
+      {:ok, %{count: length(kinds), dirs?: :dir in kinds}}
+    else
+      _ -> :error
+    end
+  end
+
+  # Answers as Root.resolve/3, whose rules these must stay, for one lstat: in a resolved `dir` only a
+  # symlink can lead elsewhere.
+  defp resolve_in(dir, name, [requested | _] = parents, rules_at) do
+    abs = Path.join(dir, name)
+
+    with true <- Root.name?(name),
+         {:ok, stat} <- File.lstat(abs),
+         kind when kind in [:dir, :file] <- kind(stat),
+         false <- Enum.any?(parents, &Ignore.ignored_by?(rules_at, &1 ++ [name], kind == :dir)) do
+      {kind, abs}
+    else
+      :symlink -> Root.resolve(root(), requested ++ [name], rules_at: rules_at)
+      _ -> :error
+    end
+  end
+
+  defp kind(%File.Stat{type: :symlink}), do: :symlink
+  defp kind(%File.Stat{type: :directory, access: access}) when access != :none, do: :dir
+  defp kind(%File.Stat{type: :regular, access: access}) when access in [:read, :read_write], do: :file
+  defp kind(_stat), do: :error
+
   # Written under a dot name first, so a half-written file is never served. A hard link refuses an
   # existing name, so an upload never overwrites one, with no gap between a check and the write.
   @impl true

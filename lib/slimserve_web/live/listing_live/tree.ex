@@ -34,8 +34,8 @@ defmodule SlimServeWeb.ListingLive.Tree do
   end
 
   defp count(path) do
-    case Storage.list(path) do
-      {:ok, listed} -> %{count: length(listed), dirs?: Enum.any?(listed, & &1.dir?)}
+    case Storage.count(path) do
+      {:ok, counted} -> counted
       _ -> %{count: nil, dirs?: false}
     end
   end
