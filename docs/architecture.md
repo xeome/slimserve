@@ -13,6 +13,9 @@ SlimServe is one OTP application, `:slimserve`, with no database.
 | `SlimServe.LoginLimit` | Owns the public ETS table of login attempts per client (an IPv6 one by its /64), shares each attempt with the other nodes over PubSub, and sweeps it every minute |
 | `SlimServe.ThumbCache` | The thumbnail disk cache: the only process that writes or deletes in the cache directory |
 | `SlimServe.Watcher` | Watches the root through `inotifywait` and tells open listings their directory changed; `:temporary` |
+| `SlimServe.RenderQueue` | The render slots: at most as many cold thumbnails render at once as it has slots |
+| `Task.Supervisor` (`SlimServe.RenderTasks`) | Runs each shared render in its own task |
+| `SlimServe.SharedRender` | Gives requests for the same cold thumbnail one render, and hands its result to all of them |
 | `SlimServeWeb.Endpoint` | The Bandit HTTP server; serves only once the rest is up. On shutdown it first closes every live connection (an upload on one is cut), then closes its listener and waits for every open HTTP request |
 | `SlimServe.Readiness` | `/.app/readyz`'s answer. Started last, so it stops first: it turns not ready and holds the Endpoint up for the 5 s accept window |
 
@@ -54,8 +57,9 @@ package, so neither a build nor the release image installs it.
 `SlimServe.ThumbCache` keeps one `<key>.webp` file per thumbnail in `SLIMSERVE_CACHE_DIR`
 (default: `slimserve-thumbs` in the system temp directory). The key is a SHA-256 of the source's
 path, inode, ctime, modification time, size and the thumbnail size, so a changed file misses. The directory is
-the index: a hit is the file existing, and the request process reads it. libvips also runs in the
-request process, and the cache process alone writes (to a `.tmp` name, then a rename) and deletes.
+the index: a hit is the file existing, and the request process reads it. libvips runs in a task that
+every request waiting for the same thumbnail shares (`SlimServe.SharedRender`), which hands its result to
+each of them. The cache process alone writes (to a `.tmp` name, then a rename) and deletes.
 Past `SLIMSERVE_THUMB_CACHE_MB` (default 100) it deletes the oldest files down to 90% of the cap.
 The answer's `x-cache` header says `hit` or `miss`. An entry is the source's shown pixel size (EXIF
 rotation applied) followed by the WebP, so the size, which the inspector reads, is evicted with its

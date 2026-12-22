@@ -5,7 +5,9 @@ defmodule SlimServeWeb.ThumbnailTest do
   import Phoenix.LiveViewTest
 
   alias SlimServe.RenderQueue
+  alias SlimServe.SharedRender
   alias SlimServe.ThumbCache
+  alias SlimServe.Thumbnail
   alias Vix.Vips.Image
   alias Vix.Vips.MutableImage
 
@@ -51,6 +53,57 @@ defmodule SlimServeWeb.ThumbnailTest do
   defp size(webp) do
     {:ok, image} = Image.new_from_buffer(webp)
     {Image.width(image), Image.height(image)}
+  end
+
+  defp hold_slots do
+    test = self()
+    slots = min(System.schedulers_online(), div(:erlang.system_info(:dirty_io_schedulers), 2))
+
+    hold = fn ->
+      send(test, :held)
+      receive(do: (:free -> :ok))
+    end
+
+    # Supervised, so a failed test leaves no slot held for the next one.
+    holders = for _slot <- 1..slots, do: start_supervised!({Task, fn -> RenderQueue.run(hold) end}, id: make_ref())
+    for _holder <- holders, do: assert_receive(:held)
+    holders
+  end
+
+  defp settle(seconds) do
+    settle = Application.get_env(:slimserve, :thumb_settle_seconds)
+    on_exit(fn -> Application.put_env(:slimserve, :thumb_settle_seconds, settle) end)
+    Application.put_env(:slimserve, :thumb_settle_seconds, seconds)
+  end
+
+  defp trace_renders do
+    Code.ensure_loaded!(Thumbnail)
+    session = :trace.session_create(:renders, self(), [])
+    on_exit(fn -> :trace.session_destroy(session) end)
+    1 = :trace.function(session, {Thumbnail, :generate, 2}, true, [])
+    :trace.process(session, :all, true, [:call])
+    1 = :trace.process(session, Process.whereis(SharedRender), true, [:receive])
+    session
+  end
+
+  defp request(id, conn, path) do
+    test = self()
+    start_supervised!({Task, fn -> send(test, {:answer, id, get(conn, path)}) end}, id: id)
+    assert_receive {:trace, _pid, :receive, {:"$gen_call", _from, _request}}
+  end
+
+  defp renders(session) do
+    delivered = :trace.delivered(session, :all)
+    assert_receive {:trace_delivered, :all, ^delivered}
+    count_renders(0)
+  end
+
+  defp count_renders(count) do
+    receive do
+      {:trace, _pid, :call, {Thumbnail, :generate, _args}} -> count_renders(count + 1)
+    after
+      0 -> count
+    end
   end
 
   describe "On-demand thumbnail" do
@@ -157,9 +210,7 @@ defmodule SlimServeWeb.ThumbnailTest do
 
     test "Scenario: A thumbnail of a file changed in the last two seconds is not stored", %{conn: conn, root: root} do
       # So the window cannot close while the test runs.
-      settle = Application.get_env(:slimserve, :thumb_settle_seconds)
-      on_exit(fn -> Application.put_env(:slimserve, :thumb_settle_seconds, settle) end)
-      Application.put_env(:slimserve, :thumb_settle_seconds, 3600)
+      settle(3600)
 
       image(root, "a.png", 100, 60)
       {:ok, view, _html} = live(conn, "/")
@@ -231,22 +282,7 @@ defmodule SlimServeWeb.ThumbnailTest do
       stored()
 
       test = self()
-      slots = min(System.schedulers_online(), div(:erlang.system_info(:dirty_io_schedulers), 2))
-
-      # Supervised, so a failed test leaves no slot held for the next one.
-      holders =
-        for n <- 1..slots do
-          hold = fn ->
-            RenderQueue.run(fn ->
-              send(test, :held)
-              receive(do: (:free -> :ok))
-            end)
-          end
-
-          start_supervised!({Task, hold}, id: {:holder, n})
-        end
-
-      for _holder <- holders, do: assert_receive(:held)
+      holders = hold_slots()
 
       start_supervised!({Task, fn -> send(test, {:answer, thumb(conn, "a.png")}) end}, id: :request)
       refute_receive {:answer, _answer}
@@ -254,6 +290,66 @@ defmodule SlimServeWeb.ThumbnailTest do
 
       assert_receive {:answer, answer}, 5000
       assert <<"RIFF", _::32, "WEBP", _::binary>> = response(answer, 200)
+    end
+  end
+
+  describe "Shared render" do
+    test "Scenario: Requests that arrive together share one render", %{conn: conn, root: root} do
+      session = trace_renders()
+
+      for {seconds, name} <- [{0, "a.png"}, {3600, "b.png"}] do
+        settle(seconds)
+        image(root, name, 100, 60)
+        holders = hold_slots()
+        for n <- 1..40, do: request({name, n}, conn, "/#{name}?thumb=1")
+
+        for holder <- holders, do: send(holder, :free)
+
+        answers =
+          for n <- 1..40 do
+            assert_receive {:answer, {^name, ^n}, answer}
+            answer
+          end
+
+        assert {name, renders(session)} == {name, 1}
+        assert [<<"RIFF", _::32, "WEBP", _::binary>>] = answers |> Enum.map(&response(&1, 200)) |> Enum.uniq()
+        assert answers |> Enum.map(&get_resp_header(&1, "x-cache")) |> Enum.uniq() == [["miss"]]
+      end
+    end
+
+    test "Scenario: A thumbnail that will be stored does not join a render that will not", %{conn: conn, root: root} do
+      image(root, "a.png", 100, 60)
+      {:ok, view, _html} = live(conn, "/")
+      [src] = srcs(view)
+      session = trace_renders()
+      holders = hold_slots()
+
+      settle(3600)
+      request(:inside, conn, src)
+      settle(0)
+      request(:after, conn, src)
+      for holder <- holders, do: send(holder, :free)
+
+      assert_receive {:answer, :inside, inside}
+      assert_receive {:answer, :after, later}
+      assert renders(session) == 2
+      assert get_resp_header(inside, "cache-control") == ["private, no-cache"]
+      assert get_resp_header(later, "cache-control") == ["private, max-age=31536000, immutable"]
+      assert response(later, 200) == response(inside, 200)
+    end
+
+    test "a render whose clients have all left is still stored", %{conn: conn, root: root} do
+      image(root, "a.png", 100, 60)
+      trace_renders()
+      holders = hold_slots()
+      request(:left, conn, "/a.png?thumb=1")
+      stop_supervised!(:left)
+
+      for holder <- holders, do: send(holder, :free)
+
+      assert_receive {:trace, _pid, :receive, {_ref, {:ok, _webp, _dims}}}
+      stored()
+      assert conn |> thumb("a.png") |> get_resp_header("x-cache") == ["hit"]
     end
   end
 

@@ -5,7 +5,7 @@ defmodule SlimServeWeb.BrowseController do
   import Phoenix.Controller, only: [redirect: 2]
   import Plug.Conn
 
-  alias SlimServe.RenderQueue
+  alias SlimServe.SharedRender
   alias SlimServe.Storage
   alias SlimServe.Storage.S3.Download
   alias SlimServe.ThumbCache
@@ -178,19 +178,23 @@ defmodule SlimServeWeb.BrowseController do
   # One slot covers the whole of generate: for an S3 image, its download too, so at most one source
   # per slot waits in the download cache.
   defp render(conn, key, generate, store?) do
-    case RenderQueue.run(generate) do
-      {:ok, webp, dims} when store? ->
-        # A cast: the cache logs a failed write, and it only costs the next request a miss.
-        ThumbCache.put(ThumbCache, key, webp, dims)
-        send_webp(conn, "miss", webp, cache_control(conn, key))
-
-      {:ok, webp, _dims} ->
-        send_webp(conn, "miss", webp, "private, no-cache")
-
-      {:error, reason} ->
-        failed(conn, reason)
+    # Without store? in the key, a request after the settle window could join a render begun inside it
+    # and send that picture as immutable.
+    case SharedRender.run({key, store?}, fn -> store(generate.(), key, store?) end) do
+      {:ok, webp, _dims} when store? -> send_webp(conn, "miss", webp, cache_control(conn, key))
+      {:ok, webp, _dims} -> send_webp(conn, "miss", webp, "private, no-cache")
+      {:error, reason} -> failed(conn, reason)
     end
   end
+
+  # Inside the shared render, so it is stored once, and also when every client has left.
+  defp store({:ok, webp, dims} = made, key, true) do
+    # A cast: the cache logs a failed write, and it only costs the next request a miss.
+    ThumbCache.put(ThumbCache, key, webp, dims)
+    made
+  end
+
+  defp store(result, _key, _store?), do: result
 
   defp failed(conn, :unavailable), do: send_resp(conn, 503, "Service Unavailable")
   defp failed(conn, _reason), do: BrowseHTML.send_not_found(conn)

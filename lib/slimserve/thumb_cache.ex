@@ -2,7 +2,7 @@ defmodule SlimServe.ThumbCache do
   @moduledoc """
   A hit is read by the caller and sends the cache process nothing, so a busy or restarting cache still
   serves. Only the cache process writes, so two requests that miss the same image cannot interleave
-  their writes. libvips runs in the caller.
+  their writes.
   """
 
   alias SlimServe.DiskCache

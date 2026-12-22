@@ -73,6 +73,26 @@ of the CPU cores and half the Erlang VM's dirty I/O schedulers (`+SDio`, 10 by d
   cached
 - **THEN** it renders only after a slot frees, and then answers a WebP
 
+### Requirement: Shared render
+
+On one node, requests for the same cold thumbnail that find its render waiting or running SHALL
+share that render and its result, a failure included. A request whose render "Thumbnail cache" would
+store SHALL NOT share a render that it does not store.
+
+#### Scenario: Requests that arrive together share one render
+
+- **WHEN** every render slot is busy, 40 clients request the thumbnail of `a.png`, which is not
+  cached, and a slot then frees
+- **THEN** `a.png` is rendered once
+- **AND** all 40 answers carry the same WebP
+
+#### Scenario: A thumbnail that will be stored does not join a render that will not
+
+- **WHEN** a render of `a.png` that began just after `a.png` changed still waits for a slot, and a
+  client requests the listing's URL for it 5 seconds after the change
+- **THEN** `a.png` is rendered twice
+- **AND** the second answer carries `cache-control: private, max-age=31536000, immutable`
+
 ### Requirement: Thumbnail caching in the browser
 
 The listing's thumbnail URL SHALL name a version that changes with the file's path, inode, times and
