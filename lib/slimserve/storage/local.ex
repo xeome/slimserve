@@ -23,21 +23,17 @@ defmodule SlimServe.Storage.Local do
     end
   end
 
-  # Exactly the names Root.resolve would serve: the listing has no filter of its own.
+  # Exactly the names Root.resolve would serve: the listing has no filter of its own. Only a symlink
+  # goes through it; find/4 applies its rules to every other name.
   # File.ls/1 skips names that are not valid UTF-8 (spec: Directory listing).
   @impl true
-  def list(segments), do: Ignore.memo(root(), &list(segments, &1))
-
-  defp list(segments, rules_at) do
+  def list(segments) do
     thumb_max_file_bytes = Application.fetch_env!(:slimserve, :thumb_max_file_bytes)
     thumb_max_dim = Application.fetch_env!(:slimserve, :thumb_max_dim)
 
-    with {:dir, dir} <- Root.resolve(root(), segments, rules_at: rules_at),
-         {:ok, names} <- File.ls(dir) do
+    with {:ok, found} <- found(segments) do
       entries =
-        for name <- names,
-            {kind, abs} <- [Root.resolve(root(), segments ++ [name], rules_at: rules_at)],
-            {:ok, stat} <- [File.stat(abs, time: :posix)] do
+        for {name, kind, abs, stat} <- found do
           %{
             name: name,
             dir?: kind == :dir,
@@ -53,22 +49,24 @@ defmodule SlimServe.Storage.Local do
         end
 
       {:ok, Enum.sort_by(entries, &{not &1.dir?, &1.name})}
-    else
-      _ -> :error
     end
   end
 
   @impl true
-  def count(segments), do: Ignore.memo(root(), &count(segments, &1))
+  def count(segments) do
+    with {:ok, found} <- found(segments),
+         do: {:ok, %{count: length(found), dirs?: Enum.any?(found, &match?({_name, :dir, _abs, _stat}, &1))}}
+  end
 
-  defp count(segments, rules_at) do
+  defp found(segments), do: Ignore.memo(root(), &found(segments, &1))
+
+  defp found(segments, rules_at) do
     with {:dir, dir} <- Root.resolve(root(), segments, rules_at: rules_at),
          {:ok, names} <- File.ls(dir) do
       # As "." the root would be a name of its own, which no negation in a catch-all ignore file matches.
       resolved = dir |> Path.relative_to(root()) |> Path.split() |> List.delete(".")
       parents = Enum.uniq([segments, resolved])
-      kinds = for name <- names, {kind, _abs} <- [resolve_in(dir, name, parents, rules_at)], do: kind
-      {:ok, %{count: length(kinds), dirs?: :dir in kinds}}
+      {:ok, for(name <- names, {kind, abs, stat} <- [find(dir, name, parents, rules_at)], do: {name, kind, abs, stat})}
     else
       _ -> :error
     end
@@ -76,17 +74,22 @@ defmodule SlimServe.Storage.Local do
 
   # Answers as Root.resolve/3, whose rules these must stay, for one lstat: in a resolved `dir` only a
   # symlink can lead elsewhere.
-  defp resolve_in(dir, name, [requested | _] = parents, rules_at) do
+  defp find(dir, name, [requested | _] = parents, rules_at) do
     abs = Path.join(dir, name)
 
     with true <- Root.name?(name),
-         {:ok, stat} <- File.lstat(abs),
+         {:ok, stat} <- File.lstat(abs, time: :posix),
          kind when kind in [:dir, :file] <- kind(stat),
          false <- Enum.any?(parents, &Ignore.ignored_by?(rules_at, &1 ++ [name], kind == :dir)) do
-      {kind, abs}
+      {kind, abs, stat}
     else
-      :symlink -> Root.resolve(root(), requested ++ [name], rules_at: rules_at)
-      _ -> :error
+      :symlink ->
+        with {kind, target} <- Root.resolve(root(), requested ++ [name], rules_at: rules_at),
+             {:ok, stat} <- File.stat(target, time: :posix),
+             do: {kind, target, stat}
+
+      _ ->
+        :error
     end
   end
 

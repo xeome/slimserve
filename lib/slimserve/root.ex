@@ -1,7 +1,8 @@
 defmodule SlimServe.Root do
   @moduledoc """
-  Every download and every listing entry goes through `resolve`, so a path it refuses
-  is neither served nor listed. Its rules apply to both the requested names and the names
+  Every download goes through `resolve`, and so does every listing entry that is a symlink. For the
+  others `SlimServe.Storage.Local` applies the same rules in its own lookup, so a path `resolve`
+  refuses is neither served nor listed. Its rules apply to both the requested names and the names
   they resolve to through symlinks, so a link with a visible name cannot serve a hidden path.
   """
 

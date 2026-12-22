@@ -196,7 +196,7 @@ defmodule SlimServeWeb.ListingWriteTest do
       assert Enum.sort(File.ls!(root)) == [".ready", "a.txt", "sub"]
     end
 
-    # A relist resets the stream; an id by position would patch the row of b.txt with a.txt.
+    # An id by position would patch the row of b.txt with a.txt.
     test "Scenario: A file that sorts first leaves each existing row on its own entry", %{writer: writer, root: root} do
       File.write!(Path.join(root, "b.txt"), "b")
       {:ok, view, _html} = live(writer, "/")

@@ -77,12 +77,15 @@ modify, so a long write wakes listings once, when the file closes. For each othe
 directory, and for an event on a directory also on that directory's own topic. A connected
 `ListingLive` subscribes to the topic of the directory its path resolves to, so a view through a
 symlink hears its target. Its first message schedules one re-list 100 ms
-later, so a burst of events re-lists once. The re-list goes through `SlimServe.Root` like the first
-render, so a dot-file or an ignored file cannot appear, and it sends nothing when the entries are
-unchanged: the sidebar tree, which lists each ancestor and counts each folder shown, is rebuilt
-only when they changed. When the directory no longer resolves, the view redirects to the nearest ancestor that
-does. A folder the store could not list keeps its rows and is listed again, after 200 ms and then
-twice as long each time up to 30 s, until it lists.
+later, so a burst of events re-lists once. The re-list applies the same rules as the first render, so
+a dot-file or an ignored file cannot appear, and it sends only the rows that are new, gone or show
+something different, a changed age such as "5m ago" included. The sidebar tree lists each expanded
+folder, the ancestors and the open folder included, and counts each folder shown: a re-list lists again
+each listed folder that changed, and counts again each shown folder that changed or is new to the tree,
+even when the open folder's own entries are the same.
+When the directory no longer resolves, the view redirects to the nearest ancestor that does. A folder
+the store could not list keeps its rows and is listed again, after 200 ms and then twice as long each
+time up to 30 s, until it lists.
 
 inotify needs one watch per directory. Past `fs.inotify.max_user_watches`, `inotifywait` exits. The
 Watcher then logs an error and stops, and is not restarted: files are still served, but listings no

@@ -3,7 +3,9 @@ defmodule SlimServe.LocalListingTest do
   use ExUnit.Case, async: false
 
   alias SlimServe.Root
+  alias SlimServe.Storage
   alias SlimServe.Storage.Local
+  alias SlimServe.ThumbCache
 
   @moduletag :tmp_dir
 
@@ -58,6 +60,37 @@ defmodule SlimServe.LocalListingTest do
         reads(pid, acc)
     after
       0 -> acc
+    end
+  end
+
+  test "an entry has the kind, size, time and thumbnail key of what its name leads to", %{root: root} do
+    {pic, dir, time} = {Path.join(root, "pic.png"), Path.join(root, "dir"), 1_000_000_000}
+    File.write!(pic, "12345")
+    File.mkdir!(dir)
+    for path <- [pic, dir], do: File.touch!(path, time)
+    File.write!(Path.join(root, "ignored.png"), "x")
+    File.write!(Path.join(root, ".slimserveignore"), "ignored.png\n")
+
+    for {name, target} <- [{"to_pic.png", "pic.png"}, {"to_dir", "dir"}, {"dead", "gone"}, {"out", ".."}],
+        do: File.ln_s!(target, Path.join(root, name))
+
+    {:ok, entries} = Local.list([])
+
+    folder = %{dir?: true, size: File.stat!(dir).size, mtime: time, thumb: nil}
+    key = ThumbCache.key(pic, File.stat!(pic, time: :posix), Application.fetch_env!(:slimserve, :thumb_max_dim))
+    file = %{dir?: false, size: 5, mtime: time, thumb: key}
+
+    assert entries == [
+             Map.put(folder, :name, "dir"),
+             Map.put(folder, :name, "to_dir"),
+             Map.put(file, :name, "pic.png"),
+             Map.put(file, :name, "to_pic.png")
+           ]
+
+    for name <- ~w(dir pic.png to_dir to_pic.png dead out ignored.png) do
+      kind = with {kind, _path} <- Storage.resolve([name]), do: kind
+      entry = Enum.find(entries, &(&1.name == name))
+      assert {name, entry && entry.dir?} == {name, %{dir: true, file: false, error: nil}[kind]}
     end
   end
 

@@ -97,13 +97,11 @@ defmodule SlimServeWeb.ListingLive do
     )
   end
 
-  # Stream rows re-render only when inserted again. The old row goes in update_only, so a row the
-  # filter hid stays hidden.
   @impl true
   def handle_event("select", %{"name" => name}, socket) do
     case Enum.find(socket.assigns.raw, &(&1.name == name)) do
       nil -> {:noreply, socket}
-      entry -> {:noreply, select(socket, inspected(socket, entry))}
+      entry -> {:noreply, socket |> select(inspected(socket, entry)) |> draw()}
     end
   end
 
@@ -120,11 +118,11 @@ defmodule SlimServeWeb.ListingLive do
 
   def handle_event("tree_expand", _params, socket), do: {:reply, %{ok: false}, socket}
 
-  def handle_event("deselect", _params, socket), do: {:noreply, select(socket, nil)}
+  def handle_event("deselect", _params, socket), do: {:noreply, socket |> select(nil) |> draw()}
 
   def handle_event("filter", params, socket) do
     filter = Map.get(params, "filter", "")
-    {:noreply, socket |> assign(filter: filter, filter_form: to_form(%{"filter" => filter})) |> stream_entries()}
+    {:noreply, socket |> assign(filter: filter, filter_form: to_form(%{"filter" => filter}), drawn: nil) |> draw()}
   end
 
   # Each write names its target by its path from the root, taken where the user acted, so one queued
@@ -167,7 +165,8 @@ defmodule SlimServeWeb.ListingLive do
       # Listed now, so the inspector follows the new name without waiting for the change message.
       {socket, _unread} = relist(socket)
       entry = following? && Enum.find(socket.assigns.raw, &(&1.name == name))
-      {:noreply, if(entry, do: select(socket, inspected(socket, entry)), else: socket)}
+      socket = if entry, do: select(socket, inspected(socket, entry)), else: socket
+      {:noreply, draw(socket)}
     else
       true -> {:noreply, socket}
       result -> done(socket, result)
@@ -264,6 +263,7 @@ defmodule SlimServeWeb.ListingLive do
     socket = socket |> assign(changed: [], watch: Map.drop(socket.assigns.watch, changed)) |> subscribe(changed)
     {socket, unread} = if socket.assigns.segments in changed, do: relist(socket), else: {socket, []}
     {socket, unlisted} = relevel(socket, changed)
+    socket = draw(socket)
     :telemetry.execute([:slimserve, :listing, :relisted], %{}, %{})
     {:noreply, retry(socket, unread ++ unlisted)}
   end
@@ -316,7 +316,7 @@ defmodule SlimServeWeb.ListingLive do
 
   # The open folder's level is put by its relist.
   defp relevel(socket, changed) do
-    %{tree: tree, segments: open, counts: counts} = socket.assigns
+    %{tree: tree, segments: open} = socket.assigns
 
     {socket, gone, unread} =
       Enum.reduce(tree, {socket, [], []}, fn {path, folders}, {socket, gone, unread} ->
@@ -332,9 +332,7 @@ defmodule SlimServeWeb.ListingLive do
 
     tree = Map.reject(socket.assigns.tree, fn {path, _level} -> Enum.any?(gone, &below?(path, &1)) end)
     socket = assign(socket, tree: tree, expanded: Enum.filter(socket.assigns.expanded, &Map.has_key?(tree, &1)))
-    socket = put_tree(socket)
-    recounted = socket.assigns.counts
-    {restream(socket, &(&1.dir? and recounted[&1.name] != counts[&1.name])), unread}
+    {put_tree(socket), unread}
   end
 
   defp level(socket, path, names, changed) do
@@ -409,7 +407,6 @@ defmodule SlimServeWeb.ListingLive do
       |> put_tree()
       |> assign(meta: meta(raw), card: card(raw))
       |> reselect()
-      |> stream_entries()
     end
   end
 
@@ -439,39 +436,36 @@ defmodule SlimServeWeb.ListingLive do
     assign(socket, selected: selected, rename_form: to_form(%{"name" => selected && selected.name}))
   end
 
-  defp stream_entries(socket) do
-    query = String.downcase(socket.assigns.filter)
+  # The one place that touches the stream. It runs once per message, last, because a row sent twice in
+  # one message misplaces another. A row's key is what the listing sorts by: LiveView moves a row only
+  # when it is deleted first, and a row that keeps its key keeps its place among the others.
+  defp draw(socket) do
+    %{raw: raw, filter: filter, drawn: drawn, segments: segments} = socket.assigns
+    query = String.downcase(filter)
 
     rows =
-      for entry <- socket.assigns.raw,
-          query == "" or String.contains?(String.downcase(entry.name), query),
-          do: row(socket, entry)
+      for entry <- raw, query == "" or String.contains?(String.downcase(entry.name), query) do
+        {{entry.dir?, entry.name}, shown(socket, entry)}
+      end
 
-    stream(socket, :entries, rows, reset: true)
-  end
+    socket = assign(socket, drawn: rows)
 
-  defp select(socket, selected) do
-    names = for %{name: name} <- [socket.assigns.selected, selected], do: name
+    if drawn == nil do
+      stream(socket, :entries, for({_key, shown} <- rows, do: row(segments, shown)), reset: true)
+    else
+      {was, now} = {Map.new(drawn), Map.new(rows)}
+      gone = for {{_dir?, name} = key, _shown} <- drawn, not is_map_key(now, key), do: %{id: row_id(name)}
+      socket = Enum.reduce(gone, socket, &stream_delete(&2, :entries, &1))
 
-    socket
-    |> assign(selected: selected, target: nil, rename_form: to_form(%{"name" => selected && selected.name}))
-    |> restream(&(&1.name in names))
-  end
-
-  # A reset not yet sent is built again: a second insert of a row would move it to the end of the page.
-  # LiveView has no public way to ask for one, so this reads its stream struct.
-  defp restream(socket, stale?) do
-    case Enum.filter(socket.assigns.raw, stale?) do
-      [] ->
-        socket
-
-      _entries when socket.assigns.streams.entries.reset? ->
-        stream_entries(socket)
-
-      entries ->
-        Enum.reduce(entries, socket, &stream_insert(&2, :entries, row(&2, &1), update_only: true))
+      # Ascending, so the rows before each index are already in place.
+      for {{key, shown}, at} <- Enum.with_index(rows), was[key] != shown, reduce: socket do
+        socket -> stream_insert(socket, :entries, row(segments, shown), at: at)
+      end
     end
   end
+
+  defp select(socket, selected),
+    do: assign(socket, selected: selected, target: nil, rename_form: to_form(%{"name" => selected && selected.name}))
 
   # Splits and decodes as the router does (Plug.Router.Utils.decode_path_info!/1). The Storage call
   # that takes the segments refuses any it would not serve.
@@ -500,8 +494,9 @@ defmodule SlimServeWeb.ListingLive do
     |> assign(tree: Map.take(socket.assigns.tree, keep))
     |> assign(segments: segments, page_title: "/" <> Enum.join(segments, "/"), crumbs: crumbs(segments))
     |> assign(raw: nil, filter: "", filter_form: to_form(%{"filter" => ""}), selected: nil, confirm: nil)
-    |> assign(picker: %{}, target: nil, moving: nil)
+    |> assign(picker: %{}, target: nil, moving: nil, drawn: nil)
     |> put_raw(raw)
+    |> draw()
   end
 
   defp cancel_uploads(%{assigns: %{uploads: %{files: files}}} = socket),
@@ -561,7 +556,10 @@ defmodule SlimServeWeb.ListingLive do
         </section>
       </:sidebar>
 
-      <div id="listing" data-view={@view} data-path={href(@segments)} phx-hook=".Listing">
+      <div id="listing" data-view={@view} data-path={href(@segments)}>
+        <%!-- LiveView locks a hook's element while a pushEvent waits, and
+             in a locked element it appends new rows whatever their index. --%>
+        <div id="listing-hook" phx-hook=".Listing" hidden></div>
         <header class="ph">
           <h1 class="sr-only">{List.last(@segments) || "Files"}</h1>
           <nav id="crumbs" class="crumbs" aria-label="Folder path">
@@ -756,7 +754,7 @@ defmodule SlimServeWeb.ListingLive do
                   <td class="num size">{entry.size}</td>
                   <td class="num when">
                     <time :if={entry.mtime} datetime={iso(entry.mtime)} title={utc(entry.mtime)}>
-                      {ago(entry.mtime)}
+                      {entry.ago}
                     </time>
                     <%!-- The empty command keeps the row's select from firing: the menu opens alone. --%>
                     <button
@@ -954,7 +952,7 @@ defmodule SlimServeWeb.ListingLive do
 
         export default {
           mounted() {
-            const hint = $("drop-hint")
+            const listing = $("listing"), hint = $("drop-hint")
             let hintTimer = null
             const say = (text, ms) => {
               hint.textContent = text
@@ -984,7 +982,7 @@ defmodule SlimServeWeb.ListingLive do
               navigator.clipboard.writeText(url).then(() => say("Link copied", 1500), fallback)
             }
 
-            this.el.addEventListener("click", e => {
+            listing.addEventListener("click", e => {
               const b = e.target.closest("[data-act]")
               if (!b) return
               b.closest("[popover]")?.hidePopover()
@@ -994,16 +992,16 @@ defmodule SlimServeWeb.ListingLive do
               else if (b.dataset.name) act(kind, b.dataset.name)
             })
             // The inspector's thumbnail has loaded, so its size is cached now: read it again.
-            this.el.addEventListener("load", e => {
+            listing.addEventListener("load", e => {
               if (e.target.matches?.("#inspector img[data-redim]")) this.pushEvent("select", {name: e.target.closest("#inspector").dataset.name}).catch(() => {})
             }, true)
-            this.el.addEventListener("submit", e => {
+            listing.addEventListener("submit", e => {
               if (e.target.id === "move-form") $("move-dialog")?.close()
               e.target.closest("[popover]")?.hidePopover()
             })
 
             let at = null, held = null
-            this.el.addEventListener("contextmenu", e => {
+            listing.addEventListener("contextmenu", e => {
               const pop = e.target.closest?.("tr[data-name]")?.querySelector(".menu")
               if (!pop || e.target.closest("[popover]")) return
               e.preventDefault()
@@ -1049,14 +1047,14 @@ defmodule SlimServeWeb.ListingLive do
               node.classList.add("drop")
               say(`Drop on ${node.querySelector(".nm").textContent} to move 1 ${dragged.dir ? "folder" : "file"}`)
             }
-            this.el.addEventListener("dragstart", e => {
+            listing.addEventListener("dragstart", e => {
               const row = e.target.closest?.("tr[data-name]")
               if (!row) return
               dragged = {name: row.dataset.name, path: here(row.dataset.name), dir: !!row.querySelector(".kind.dir")}
               e.dataTransfer.setData("text/plain", dragged.name)
               e.dataTransfer.effectAllowed = "move"
             })
-            this.el.addEventListener("dragend", () => { hover(null); dragged = null })
+            listing.addEventListener("dragend", () => { hover(null); dragged = null })
             this.onOver = e => {
               const node = dragged && e.target.closest?.("[data-drop]")
               hover(node || null)
@@ -1123,27 +1121,35 @@ defmodule SlimServeWeb.ListingLive do
     """
   end
 
-  defp row(socket, entry) do
-    %{segments: segments, counts: counts, selected: selected} = socket.assigns
+  # Everything in a row that can change while its folder is open: draw/1 sends the row again only when this differs.
+  defp shown(socket, entry) do
+    %{counts: counts, selected: selected} = socket.assigns
+    {entry, counts[entry.name], selected != nil and selected.name == entry.name, entry.mtime && ago(entry.mtime)}
+  end
+
+  defp row(segments, {entry, count, selected?, ago}) do
     path = segments ++ [entry.name]
 
     %{
-      # The row's DOM id: from the name, so a relist never patches a row with another entry.
-      id: Base.url_encode64(entry.name, padding: false),
+      id: row_id(entry.name),
       name: entry.name,
       dir?: entry.dir?,
       kind: Kind.of(entry.name, entry.dir?),
       href: href(path),
       thumb: entry.thumb && href(path) <> "?thumb=1&v=" <> URI.encode_www_form(entry.thumb),
-      size: if(entry.dir?, do: items(counts[entry.name]), else: human(entry.size)),
+      size: if(entry.dir?, do: items(count), else: human(entry.size)),
       # An S3 folder is a key prefix, which has no time of its own.
       mtime: entry.mtime,
-      selected?: selected != nil and selected.name == entry.name
+      ago: ago,
+      selected?: selected?
     }
   end
 
+  # The row's DOM id: from the name, so a relist never patches a row with another entry.
+  defp row_id(name), do: Base.url_encode64(name, padding: false)
+
   defp inspected(socket, entry) do
-    row = row(socket, entry)
+    row = row(socket.assigns.segments, shown(socket, entry))
     ext = entry.name |> Path.extname() |> String.trim_leading(".") |> String.upcase()
     dims = entry.thumb && ThumbCache.size(entry.thumb)
 
@@ -1197,7 +1203,7 @@ defmodule SlimServeWeb.ListingLive do
   defp iso(mtime), do: mtime |> DateTime.from_unix!() |> DateTime.to_iso8601()
   defp utc(mtime), do: mtime |> DateTime.from_unix!() |> Calendar.strftime("%Y-%m-%d %H:%M UTC")
 
-  # Rendered with the row, so it goes stale until the row renders again.
+  # Goes stale until the next draw.
   defp ago(mtime) do
     seconds = System.os_time(:second) - mtime
 

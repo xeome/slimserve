@@ -47,3 +47,25 @@ from its directory, applying the dot-file and ignore rules.
 - **WHEN** a browser shows a folder and a file that sorts before the others is added to it
 - **THEN** after the relist each existing row still shows its own entry, so no row is patched with
   another entry's content
+
+### Requirement: Changed rows
+
+After a change in its folder, a connected listing SHALL be sent only the rows that are new, are gone
+or show something different from what it was last sent, and SHALL show every row once and in listing
+order.
+
+#### Scenario: One added file sends one row
+
+- **WHEN** a browser shows a folder and one file is added to it
+- **THEN** the update carries that file's row and no row whose content is the same
+
+#### Scenario: A file replaced by a folder of its name takes the folder's place
+
+- **WHEN** a browser shows `a.txt` and `z`, and the file `z` is replaced by a folder `z`
+- **THEN** `z` is listed once, before `a.txt`
+
+#### Scenario: A rename beside another change keeps every row in order
+
+- **WHEN** a browser has `z` selected in a folder of `b`, `h` and `z`, `g` is written into it and the
+  browser renames `z` to `a`
+- **THEN** the listing shows `a`, `b`, `g`, `h` in that order and `a` is selected

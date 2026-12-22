@@ -41,6 +41,7 @@ defmodule SlimServeWeb.ListingCountTest do
   defp diffs(pid) do
     receive do
       {:trace, ^pid, :send, %Phoenix.Socket.Message{event: "diff", payload: diff}, _to} -> [diff | diffs(pid)]
+      {:trace, ^pid, :send, %Phoenix.Socket.Reply{payload: %{diff: diff}}, _to} -> [diff | diffs(pid)]
       {:trace, ^pid, :send, _other, _to} -> diffs(pid)
     after
       0 -> []
@@ -58,6 +59,151 @@ defmodule SlimServeWeb.ListingCountTest do
   defp changed(dirs) do
     for dir <- dirs, do: :ok = Phoenix.PubSub.broadcast(SlimServe.PubSub, Root.topic(dir), {:dir_changed, dir})
   end
+
+  # One relist, whatever the page then shows, so a wrong page fails the test's own assertion.
+  defp relist(view, dirs) do
+    await_page(view, fn _view ->
+      receive do
+        :asked -> true
+      after
+        0 ->
+          changed(dirs)
+          send(self(), :asked)
+          false
+      end
+    end)
+  end
+
+  defp box(root, names) do
+    File.mkdir_p!(Path.join(root, "box"))
+    for name <- names, do: File.write!(Path.join([root, "box", name]), "x")
+  end
+
+  defp names(view), do: for({name, _size} <- rows(view), do: name)
+
+  defp writer(conn) do
+    Application.put_env(:slimserve, :write_password, "wpass")
+    on_exit(fn -> Application.delete_env(:slimserve, :write_password) end)
+    conn |> post("/.app/login", %{"password" => "wpass"}) |> recycle()
+  end
+
+  test "Scenario: One added file sends one row", %{conn: conn, root: root} do
+    {:ok, view, _html} = live(conn, "/")
+    record(view)
+
+    File.write!(Path.join(root, "d.txt"), "x")
+    relist(view, ["."])
+
+    assert names(view) == ~w(a b c d.txt f.txt)
+    assert sent(view) == ["d.txt"]
+  end
+
+  test "Scenario: A file replaced by a folder of its name takes the folder's place", %{conn: conn, root: root} do
+    box(root, ~w(a.txt z))
+    {:ok, view, _html} = live(conn, "/box")
+
+    File.rm!(Path.join(root, "box/z"))
+    File.mkdir!(Path.join(root, "box/z"))
+    relist(view, ["box"])
+
+    assert rows(view) == [{"z", "0 items"}, {"a.txt", "1 B"}]
+  end
+
+  test "Scenario: A rename beside another change keeps every row in order", %{conn: conn, root: root} do
+    box(root, ~w(b h z))
+    {:ok, view, _html} = live(writer(conn), "/box")
+    view |> element(~s|#entries tr[data-name="z"]|) |> render_click()
+    record(view)
+
+    box(root, ["g"])
+    view |> element("#rename-form") |> render_submit(%{"name" => "a"})
+
+    assert names(view) == ~w(a b g h)
+    assert has_element?(view, ~s|#entries tr[data-name="a"][aria-selected="true"]|)
+    assert Enum.sort(sent(view)) == ~w(a g)
+  end
+
+  test "rows added and removed in one relist keep their order", %{conn: conn, root: root} do
+    box(root, ~w(b d f h))
+    {:ok, view, _html} = live(conn, "/box")
+
+    box(root, ~w(a c e g))
+    File.rm!(Path.join(root, "box/d"))
+    relist(view, ["box"])
+
+    assert names(view) == ~w(a b c e f g h)
+  end
+
+  test "a row added under a filter takes its place among the rows shown", %{conn: conn, root: root} do
+    box(root, ~w(a1 b2 m1 z1))
+    {:ok, view, _html} = live(conn, "/box")
+    view |> element("#filter-form") |> render_change(%{"filter" => "1"})
+
+    box(root, ["c1"])
+    relist(view, ["box"])
+
+    assert names(view) == ~w(a1 c1 m1 z1)
+  end
+
+  test "deselecting leaves no row selected", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+    view |> element(~s|#entries tr[data-name="f.txt"]|) |> render_click()
+    assert has_element?(view, ~s|#entries tr[data-name="f.txt"][aria-selected="true"]|)
+
+    view |> element("#inspector .close") |> render_click()
+    refute has_element?(view, ~s|#entries tr[aria-selected="true"]|)
+  end
+
+  test "a file of the same name, content and time in the next folder links to that folder", %{conn: conn, root: root} do
+    for dir <- ~w(a b) do
+      File.write!(Path.join([root, dir, "same.txt"]), "x")
+      File.touch!(Path.join([root, dir, "same.txt"]), 1_000_000_000)
+    end
+
+    {:ok, view, _html} = live(conn, "/a")
+    view |> element(~s|#tree [data-path="b"] a|) |> render_click()
+
+    assert has_element?(view, ~s|#entries tr[data-name="same.txt"] a[href="/b/same.txt"]|)
+  end
+
+  # LiveView locks a hook's element while a pushEvent waits, and in a locked element it appends new
+  # rows whatever their index. LiveViewTest has no locks, so this checks where the hook is.
+  test "no element with a hook contains the rows", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+    assert has_element?(view, "#listing #entries")
+    refute has_element?(view, "[phx-hook] #entries")
+  end
+
+  test "a relist sends a row whose age text changed, and not one whose text is the same", %{conn: conn, root: root} do
+    File.write!(Path.join(root, "old.txt"), "x")
+    File.touch!(Path.join(root, "old.txt"), 1_000_000_000)
+    {view, mtime} = open_just_now(conn, Path.join(root, "f.txt"))
+    record(view)
+
+    relist_from(view, mtime + 61)
+
+    assert age(view, "f.txt") == "1m ago"
+    sent = sent(view)
+    assert "f.txt" in sent
+    refute "old.txt" in sent
+  end
+
+  # On a slow machine the page may open too late to say "just now".
+  defp open_just_now(conn, file) do
+    mtime = System.os_time(:second) - 57
+    File.touch!(file, mtime)
+    {:ok, view, _html} = live(conn, "/")
+    if age(view, Path.basename(file)) == "just now", do: {view, mtime}, else: open_just_now(conn, file)
+  end
+
+  # Ends by the clock, not by what the page shows, and with a relist that began at `time` or later.
+  defp relist_from(view, time) do
+    last? = System.os_time(:second) >= time
+    relist(view, ["."])
+    if not last?, do: relist_from(view, time)
+  end
+
+  defp age(view, name), do: view |> element(~s|#entries tr[data-name="#{name}"] time|) |> render() |> text()
 
   test "a write into a subfolder sends that subfolder's row and no other", %{conn: conn, root: root} do
     start_supervised!({SlimServe.Watcher, root: root})
@@ -102,10 +248,7 @@ defmodule SlimServeWeb.ListingCountTest do
   end
 
   test "a selected row that is renamed takes its sorted place", %{conn: conn} do
-    Application.put_env(:slimserve, :write_password, "wpass")
-    on_exit(fn -> Application.delete_env(:slimserve, :write_password) end)
-    writer = conn |> post("/.app/login", %{"password" => "wpass"}) |> recycle()
-    {:ok, view, _html} = live(writer, "/")
+    {:ok, view, _html} = live(writer(conn), "/")
 
     view |> element(~s|#entries tr[data-name="c"]|) |> render_click()
     view |> element("#rename-form") |> render_submit(%{"name" => "aa"})
