@@ -8,6 +8,8 @@ defmodule SlimServe.S3DownloadTest do
   alias SlimServe.DiskCache
   alias SlimServe.RenderQueue
   alias SlimServe.S3Fixture, as: S3
+  alias SlimServe.Storage
+  alias SlimServe.Storage.S3.Client
   alias SlimServe.ThumbCache
   alias Vix.Vips.Image
 
@@ -15,6 +17,15 @@ defmodule SlimServe.S3DownloadTest do
 
   @digits "0123456789"
   @cap 1_000
+  @mb 1024 * 1024
+  @piece 5 * @mb
+
+  # Keeps each chunk apart, where the ConnTest adapter joins them.
+  defmodule ChunkAdapter do
+    @moduledoc false
+    def send_chunked(chunks, _status, _headers), do: {:ok, "", chunks}
+    def chunk(chunks, data), do: {:ok, "", [data | chunks]}
+  end
 
   setup do
     test = self()
@@ -46,6 +57,35 @@ defmodule SlimServe.S3DownloadTest do
 
   defp object_get?(request),
     do: request.method == "GET" and String.ends_with?(URI.parse(request.path).path, "/digits.txt")
+
+  # Random, so a piece sent twice or out of order shows. Over the cache's cap, so it streams.
+  defp put_big(bucket, size) do
+    body = :crypto.strong_rand_bytes(size)
+    S3.put(bucket, "big.bin", body)
+    body
+  end
+
+  defp on_piece(rules, first, rule) do
+    start = "bytes=#{first}-"
+
+    only = fn request ->
+      if big?(request) and String.starts_with?(range(request) || "", start), do: rule.(), else: :pass
+    end
+
+    Agent.update(rules, fn _rule -> only end)
+  end
+
+  defp big?(request), do: request.method == "GET" and String.ends_with?(request.path, "/big.bin")
+
+  defp range(request), do: request.headers |> List.keyfind("range", 0, {"range", nil}) |> elem(1)
+
+  defp big_ranges do
+    receive do
+      {:proxied, request} -> if big?(request), do: [range(request) | big_ranges()], else: big_ranges()
+    after
+      0 -> []
+    end
+  end
 
   defp thumb_cache(tmp_dir) do
     :ok = Supervisor.terminate_child(SlimServe.Supervisor, ThumbCache)
@@ -251,23 +291,193 @@ defmodule SlimServe.S3DownloadTest do
     end
   end
 
+  test "Scenario: A range of an uncached file fetches only that range and keeps nothing", %{conn: conn, bucket: bucket} do
+    path = "/#{bucket}/digits.txt"
+
+    part = ranged(conn, "bytes=2-5")
+    assert {part.status, part.resp_body, header(part, "content-range")} == {206, "2345", "bytes 2-5/10"}
+    assert_received {:proxied, %{method: "GET", path: ^path} = request}
+    assert range(request) == "bytes=2-5"
+    refute_received {:proxied, %{method: "GET", path: ^path}}
+
+    whole = ranged(conn, nil)
+    assert {whole.status, whole.resp_body, header(whole, "x-cache")} == {200, @digits, "miss"}
+  end
+
+  test "a range that covers a whole uncached file fills the cache, and streams with no Range when it is full", %{
+    conn: conn,
+    bucket: bucket
+  } do
+    all = ranged(conn, "bytes=0-")
+    assert {all.status, all.resp_body, header(all, "content-range")} == {206, @digits, "bytes 0-9/10"}
+    assert header(ranged(conn, nil), "x-cache") == "hit"
+
+    S3.put(bucket, "more.txt", @digits)
+    path = "/#{bucket}/more.txt"
+    fill_cache()
+
+    all = conn |> put_req_header("range", "bytes=0-") |> get("/more.txt")
+    assert {all.status, all.resp_body, header(all, "content-range")} == {206, @digits, "bytes 0-9/10"}
+    assert header(all, "x-cache") == "stream"
+    assert_received {:proxied, %{method: "GET", path: ^path} = request}
+    assert range(request) == nil
+  end
+
   @tag capture_log: true
-  test "Scenario: A streamed body cut short closes an HTTP/1 connection", %{rules: rules} do
+  test "Scenario: A client that stops reading leaves the rest of a large file unrequested", %{
+    bucket: bucket,
+    rules: rules
+  } do
+    test = self()
+    put_big(bucket, 40 * @mb)
+
+    on_piece(rules, 4 * @piece, fn ->
+      send(test, :fifth_piece)
+      :pass
+    end)
+
+    _open = read_piece(start_bandit())
+    refute_receive :fifth_piece, 1_000
+
+    ranges = big_ranges()
+    assert ["bytes=0-5242879", "bytes=5242880-10485759" | _] = ranges
+
+    for "bytes=" <> range <- ranges do
+      [first, last] = range |> String.split("-") |> Enum.map(&String.to_integer/1)
+      assert last - first < @piece
+    end
+  end
+
+  test "a streamed download sends at most 64 KB at a time, and the client gets every byte", %{bucket: bucket} do
+    body = put_big(bucket, 6 * @mb)
+
+    sent = SlimServeWeb.Endpoint.call(%{build_conn(:get, "/big.bin") | adapter: {ChunkAdapter, []}}, [])
+    {ChunkAdapter, chunks} = sent.adapter
+
+    same? = chunks |> Enum.reverse() |> IO.iodata_to_binary() == body
+    assert {sent.status, same?} == {200, true}
+    assert chunks |> Enum.map(&byte_size/1) |> Enum.max() <= 64 * 1024
+  end
+
+  @tag capture_log: true
+  test "a later piece cut short once is asked for again, and the client gets every byte once", %{
+    conn: conn,
+    bucket: bucket,
+    rules: rules
+  } do
+    body = put_big(bucket, 6 * @mb)
+
+    on_piece(rules, @piece, fn ->
+      Agent.update(rules, fn _rule -> fn _request -> :pass end end)
+      {:truncate, 1000}
+    end)
+
+    got = get(conn, "/big.bin")
+    same? = got.resp_body == body
+    assert {got.status, byte_size(got.resp_body), same?} == {200, 6 * @mb, true}
+    assert big_ranges() == ["bytes=0-5242879", "bytes=5242880-6291455", "bytes=5242880-6291455"]
+  end
+
+  @tag capture_log: true
+  test "a later piece is asked for again within seconds, whatever Retry-After the store sends", %{
+    bucket: bucket,
+    rules: rules
+  } do
+    body = put_big(bucket, 6 * @mb)
+
+    # The proxy puts the status in its status line as it is, so this one carries the header along.
+    on_piece(rules, @piece, fn ->
+      Agent.update(rules, fn _rule -> fn _request -> :pass end end)
+      {:respond, "503 Slow Down\r\nretry-after: 60\r\nx-stub:"}
+    end)
+
+    {:ok, mint} = Mint.HTTP1.connect(:http, "127.0.0.1", start_bandit())
+    assert {:done, responses} = fetch(mint, "GET", [], "/big.bin", 15_000)
+    assert {wire_status(responses), body(responses) == body} == {[200], true}
+    assert big_ranges() == ["bytes=0-5242879", "bytes=5242880-6291455", "bytes=5242880-6291455"]
+  end
+
+  test "Scenario: A streamed download whose first piece is cut short answers 502", %{rules: rules} do
     fill_cache()
     on_get(rules, {:truncate, 4})
     port = start_bandit()
 
+    for http <- [Mint.HTTP1, Mint.HTTP2] do
+      {:ok, mint} = http.connect(:http, "127.0.0.1", port)
+      assert {:done, responses} = fetch(mint)
+      assert {wire_status(responses), body(responses)} == {[502], "Bad Gateway"}, inspect(http)
+    end
+  end
+
+  @tag capture_log: true
+  test "Scenario: A later piece that stays cut short closes an HTTP/1 connection", %{bucket: bucket, rules: rules} do
+    first = bucket |> put_big(6 * @mb) |> binary_part(0, @piece)
+    on_piece(rules, @piece, fn -> {:truncate, 1000} end)
+    port = start_bandit()
+
+    # At once, because each waits about 7 s for its retries.
+    [http1, http2] =
+      [Mint.HTTP1, Mint.HTTP2]
+      |> Enum.map(fn http ->
+        Task.async(fn ->
+          {:ok, mint} = http.connect(:http, "127.0.0.1", port)
+          fetch(mint, "GET", [], "/big.bin", 15_000)
+        end)
+      end)
+      |> Task.await_many(20_000)
+
     # HTTP/1 has no stream to reset: the connection closes.
-    {:ok, http1} = Mint.HTTP1.connect(:http, "127.0.0.1", port)
-    assert {:error, %Mint.TransportError{reason: :closed}, responses} = fetch(http1)
-    assert [{:status, _ref, 200} | _rest] = responses
-    assert byte_size(body(responses)) < byte_size(@digits)
+    assert {:error, %Mint.TransportError{reason: :closed}, responses} = http1
+    assert {wire_status(responses), body(responses) == first} == {[200], true}
 
     # HTTP/2 resets the one stream; Mint reports that as the request's error.
-    {:ok, http2} = Mint.HTTP2.connect(:http, "127.0.0.1", port)
-    assert {:error, %Mint.HTTPError{reason: {:server_closed_request, :internal_error}}, responses} = fetch(http2)
-    assert [{:status, _ref, 200} | _rest] = responses
-    assert byte_size(body(responses)) < byte_size(@digits)
+    assert {:error, %Mint.HTTPError{reason: {:server_closed_request, :internal_error}}, responses} = http2
+    assert {wire_status(responses), body(responses) == first} == {[200], true}
+  end
+
+  @tag capture_log: true
+  test "a later piece that finds no free connection resets an HTTP/2 stream", %{bucket: bucket, rules: rules} do
+    test = self()
+    first = bucket |> put_big(6 * @mb) |> binary_part(0, @piece)
+
+    Agent.update(rules, fn _rule ->
+      fn request ->
+        if String.contains?(request.path, "/held-") do
+          ref = Process.monitor(test)
+          send(test, :held)
+          receive(do: ({:DOWN, ^ref, :process, _pid, _reason} -> {:respond, 404}))
+        else
+          :pass
+        end
+      end
+    end)
+
+    # The window is smaller than a piece, so the server waits in the first one until `collect` reads.
+    {:ok, mint} =
+      Mint.HTTP2.connect(:http, "127.0.0.1", start_bandit(), client_settings: [initial_window_size: 65_535])
+
+    {:ok, mint, _ref} = Mint.HTTP.request(mint, "GET", "/big.bin", [], nil)
+    path = "/#{bucket}/big.bin"
+    assert_receive {:proxied, %{method: "GET", path: ^path}}
+
+    # Finch's pool holds 50.
+    for n <- 1..50, do: start_supervised!({Task, fn -> Client.request(:get, "held-#{n}") end}, id: {:held, n})
+    for _n <- 1..50, do: assert_receive(:held)
+
+    assert {:error, %Mint.HTTPError{reason: {:server_closed_request, :internal_error}}, responses} =
+             collect(mint, [], System.monotonic_time(:millisecond) + 15_000)
+
+    assert {wire_status(responses), body(responses) == first} == {[200], true}
+  end
+
+  @tag capture_log: true
+  test "Scenario: Deleting a file through SlimServe breaks a streamed download of it", %{bucket: bucket} do
+    put_big(bucket, 40 * @mb)
+    socket = read_piece(start_bandit())
+    assert Storage.delete([], "big.bin") == :ok
+
+    assert {:closed, rest} = drain(socket, 0)
+    assert @piece + rest < 40 * @mb
   end
 
   # On the wire, where Bandit, not the ConnTest adapter, decides what a HEAD's headers say.
@@ -291,6 +501,24 @@ defmodule SlimServe.S3DownloadTest do
     end
   end
 
+  # On the wire, because Bandit refuses to send a file with a length of 0, and the ConnTest adapter does not.
+  test "Scenario: An empty file answers the full 200 whatever the range", %{bucket: bucket} do
+    port = start_bandit()
+
+    for http <- [Mint.HTTP1, Mint.HTTP2], {range, name} <- [{[], "whole"}, {[{"range", "bytes=0-"}], "ranged"}] do
+      key = "#{inspect(http)}-#{name}.txt"
+      S3.put(bucket, key, "")
+
+      for {method, cache} <- [{"HEAD", "stream"}, {"GET", "miss"}, {"GET", "hit"}, {"HEAD", "hit"}] do
+        {:ok, mint} = http.connect(:http, "127.0.0.1", port)
+        assert {:done, sent} = fetch(mint, method, range, "/" <> key)
+
+        assert {wire_status(sent), wire_header(sent, "x-cache"), body(sent)} == {[200], [cache], ""},
+               inspect({http, range, method})
+      end
+    end
+  end
+
   # A GET caches the old bytes, so the next request would be a hit that never asks the store.
   test "Scenario: A download replaced directly in the bucket answers its new bytes on the next request", %{
     conn: conn,
@@ -301,6 +529,25 @@ defmodule SlimServe.S3DownloadTest do
 
     assert get(conn, "/digits.txt").status == 502
     again = get(conn, "/digits.txt")
+    assert {again.status, again.resp_body} == {200, "replaced"}
+  end
+
+  @tag capture_log: true
+  test "Scenario: An object replaced in the bucket during a streamed download breaks it, and the next request gets the new bytes",
+       %{conn: conn, bucket: bucket, rules: rules} do
+    first = bucket |> put_big(6 * @mb) |> binary_part(0, @piece)
+
+    # MinIO's own 412 has a body. This one has none, so nothing but its status says it is not the piece.
+    on_piece(rules, @piece, fn ->
+      S3.put(bucket, "big.bin", "replaced")
+      {:respond, 412}
+    end)
+
+    {:ok, mint} = Mint.HTTP1.connect(:http, "127.0.0.1", start_bandit())
+    assert {:error, %Mint.TransportError{reason: :closed}, responses} = fetch(mint, "GET", [], "/big.bin")
+    assert {wire_status(responses), body(responses) == first} == {[200], true}
+
+    again = get(conn, "/big.bin")
     assert {again.status, again.resp_body} == {200, "replaced"}
   end
 
@@ -404,9 +651,25 @@ defmodule SlimServe.S3DownloadTest do
   defp wire_status(responses), do: for({:status, _ref, status} <- responses, do: status)
   defp wire_header(responses, name), do: for({:headers, _ref, headers} <- responses, {^name, value} <- headers, do: value)
 
-  defp fetch(conn, method \\ "GET", headers \\ [], path \\ "/digits.txt") do
+  # The small receive buffer keeps the kernel from taking in the rest of the file.
+  defp read_piece(port) do
+    {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, active: false, recbuf: 65_536])
+    :ok = :gen_tcp.send(socket, "GET /big.bin HTTP/1.1\r\nhost: localhost\r\n\r\n")
+    {:ok, "HTTP/1.1 200" <> _} = :gen_tcp.recv(socket, @piece)
+    socket
+  end
+
+  defp drain(socket, size) do
+    case :gen_tcp.recv(socket, 0, 5_000) do
+      {:ok, data} -> drain(socket, size + byte_size(data))
+      {:error, reason} -> {reason, size}
+    end
+  end
+
+  defp fetch(conn, method \\ "GET", headers \\ [], path \\ "/digits.txt", timeout \\ nil) do
+    timeout = timeout || Application.fetch_env!(:ex_unit, :assert_receive_timeout)
     {:ok, conn, _ref} = Mint.HTTP.request(conn, method, path, headers, nil)
-    collect(conn, [], System.monotonic_time(:millisecond) + Application.fetch_env!(:ex_unit, :assert_receive_timeout))
+    collect(conn, [], System.monotonic_time(:millisecond) + timeout)
   end
 
   # The `{:proxied, _}` ones stay in the mailbox for the test to check.

@@ -1,6 +1,8 @@
 defmodule SlimServe.Storage.S3.Client do
   @moduledoc """
-  No request is retried, because a write that is sent twice is not the write that was checked.
+  No write is retried, because a write that is sent twice is not the write that was checked. A read is
+  not retried by default either, so an outage answers at once. A download retries its later pieces: a
+  read changes nothing in the store, and no byte of a piece reaches the client before the piece is whole.
   """
 
   @type result :: {:ok, Req.Response.t()} | {:error, Exception.t()}

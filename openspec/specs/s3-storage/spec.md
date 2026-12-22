@@ -104,16 +104,23 @@ valid UTF-8, or holds a NUL, SHALL not be listed.
 
 ### Requirement: Download cache
 
-Files up to 100 MB SHALL be kept in `SLIMSERVE_DOWNLOAD_CACHE_DIR`, up to
-`SLIMSERVE_DOWNLOAD_CACHE_MB` (default 1024), once fetched, so a repeat download reads no bytes
-from the store. Larger files, and misses the cache has no room for, SHALL stream through. A HEAD
-SHALL fetch no body, and a HEAD of a kept file SHALL answer from the cache.
+A file up to 100 MB SHALL be kept in `SLIMSERVE_DOWNLOAD_CACHE_DIR`, up to
+`SLIMSERVE_DOWNLOAD_CACHE_MB` (default 1024), once a client downloads it whole or its thumbnail is
+made, so a repeat download, ranged or not, reads no bytes from the store. Larger files, misses the
+cache has no room for, and a range of a file not yet kept SHALL stream through, fetching only the
+bytes asked for. A HEAD SHALL fetch no body, and a HEAD of a kept file SHALL answer from the cache.
 
 #### Scenario: A small file is fetched once, then a range of it comes from the cache
 
 - **WHEN** a client downloads the 10-byte `digits.txt`, and then asks for `bytes=2-5` of it
 - **THEN** the first answer misses with the type `text/plain` and `Accept-Ranges: bytes`
 - **AND** the second answers `2345` from the cache, with no GET to the store
+
+#### Scenario: A range of an uncached file fetches only that range and keeps nothing
+
+- **WHEN** a client asks for `bytes=2-5` of the uncached 10-byte `digits.txt`, and then for all of it
+- **THEN** the store gets one GET for the first answer, for `bytes=2-5`
+- **AND** the second answer misses
 
 #### Scenario: A miss the cache has no room for streams, with the normalized range pinned to the ETag
 
@@ -137,11 +144,6 @@ SHALL fetch no body, and a HEAD of a kept file SHALL answer from the cache.
 - **WHEN** the cache is full, a client asks for `bytes=2-5`, and the store's answer carries
   `Content-Length: 5`
 - **THEN** the client gets 502, with no range, length or cache header
-
-#### Scenario: A streamed body cut short closes an HTTP/1 connection
-
-- **WHEN** the store's body ends before its length
-- **THEN** an HTTP/1 client sees the connection close after a 200 and part of the body
 
 #### Scenario: An empty download cache directory takes the default
 
@@ -192,11 +194,43 @@ SHALL fetch no body, and a HEAD of a kept file SHALL answer from the cache.
 - **WHEN** `SLIMSERVE_DOWNLOAD_CACHE_MB` is unset
 - **THEN** the cache holds up to 1024 MB
 
+### Requirement: Streamed downloads
+
+A streamed file SHALL be read from the store in pieces of at most 5 MB, each after the client has
+taken the one before, so a slow client never makes the server hold the file. Renaming, deleting or
+replacing a file through SlimServe SHALL break a streamed download of it that still has a piece to
+read from the store.
+
+#### Scenario: A client that stops reading leaves the rest of a large file unrequested
+
+- **WHEN** a client reads the first 5 MB of a streamed 40 MB file and then stops reading
+- **THEN** the store gets no GET for the bytes from 20971520 on, and each GET it does get asks for at
+  most 5 MB
+
+#### Scenario: A streamed download whose first piece is cut short answers 502
+
+- **WHEN** the cache is full, a client downloads the 10-byte `digits.txt`, and the store's body ends
+  after 4 bytes
+- **THEN** the client gets 502, with no byte of the file
+
+#### Scenario: A later piece that stays cut short closes an HTTP/1 connection
+
+- **WHEN** a client downloads a streamed 6 MB file, and every answer to the GET for its last 1 MB ends
+  early
+- **THEN** an HTTP/1 client sees the connection close after a 200 and part of the body
+
+#### Scenario: Deleting a file through SlimServe breaks a streamed download of it
+
+- **WHEN** a writer deletes a 40 MB file after a client got the first 5 MB of its streamed download
+- **THEN** the client's connection breaks before the file is complete
+
 ### Requirement: Object changed in the bucket directly
 
 A download or thumbnail that finds its object changed in the bucket since the server last read it
 (the store answers 412) SHALL fail that request, with 502 for a download and 503 for a thumbnail.
-One that finds its object gone (404) SHALL answer 404. The next request SHALL read the object again.
+One that finds its object gone (404) SHALL answer 404. A streamed download past its first piece, with a
+piece still to read, SHALL break its connection instead. In each case the next request SHALL read the
+object again.
 
 #### Scenario: A download replaced directly in the bucket answers its new bytes on the next request
 
@@ -204,6 +238,13 @@ One that finds its object gone (404) SHALL answer 404. The next request SHALL re
   client downloads it twice
 - **THEN** the first download answers 502
 - **AND** the second answers 200 with the new bytes
+
+#### Scenario: An object replaced in the bucket during a streamed download breaks it, and the next request gets the new bytes
+
+- **WHEN** a client downloads a streamed 6 MB file, and the object is overwritten in the bucket directly
+  after its first 5 MB
+- **THEN** the client's connection breaks after a 200 and part of the body
+- **AND** the next download answers 200 with the new bytes
 
 #### Scenario: An object deleted directly from the bucket answers 404
 

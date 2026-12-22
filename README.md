@@ -151,8 +151,11 @@ Set `SLIMSERVE_STORAGE=s3` to serve a private bucket of an S3-compatible store, 
 | `SLIMSERVE_DOWNLOAD_CACHE_MB` | `1024` | The download cache's size. Each eviction lists and stats the whole cache directory, so the cache suits up to tens of thousands of files. Past that, SlimServe would have to keep the sizes in memory, as nginx does. |
 | `SLIMSERVE_DOWNLOAD_CACHE_DIR` | the temp dir | Where the download cache lives. It must be private, see [Cache directories](#cache-directories). |
 
-Files up to 100 MB are cached on disk once fetched, so a repeat download, ranged or not, reads
-nothing from the bucket. Larger files, and files the cache has no room for, stream through.
+Files up to 100 MB are cached on disk once downloaded whole or once their thumbnail is made, so a
+repeat download, ranged or not, reads nothing from the bucket. A range of a file not yet cached fetches
+only that range. Larger files, and files the cache has no room for, stream through. A streamed download
+can break if its file is renamed, deleted or replaced before it ends. A client that resumes a broken
+download can then join the old and the new version, so download a replaced file again from the start.
 
 AWS itself is untested. If you try it, set `AWS_ENDPOINT_URL_S3` to the bucket region's endpoint
 (`https://s3.<region>.amazonaws.com`). Without it, requests go to the global host, and a bucket that
