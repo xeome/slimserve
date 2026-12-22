@@ -727,12 +727,6 @@ defmodule SlimServeWeb.ListingLive do
                 </tr>
               </thead>
               <tbody id="entries" phx-update="stream">
-                <tr id="entries-empty" class="empty">
-                  <td colspan="4">
-                    <.icon name="hero-folder-open" class="size-6" />
-                    <strong>Nothing to show here.</strong>
-                  </td>
-                </tr>
                 <tr
                   :for={{id, entry} <- @streams.entries}
                   id={id}
@@ -798,6 +792,15 @@ defmodule SlimServeWeb.ListingLive do
                         <.icon name="hero-trash" class="size-4" /> Delete <kbd>Del</kbd>
                       </button>
                     </div>
+                  </td>
+                </tr>
+              </tbody>
+              <%!-- Not in #entries: LiveView searches every row there for one that is not streamed, on each insert. --%>
+              <tbody>
+                <tr id="entries-empty" class="empty">
+                  <td colspan="4">
+                    <.icon name="hero-folder-open" class="size-6" />
+                    <strong>Nothing to show here.</strong>
                   </td>
                 </tr>
               </tbody>

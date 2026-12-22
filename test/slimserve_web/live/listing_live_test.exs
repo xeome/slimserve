@@ -48,7 +48,7 @@ defmodule SlimServeWeb.ListingLiveTest do
         view
         |> render()
         |> LazyHTML.from_fragment()
-        |> LazyHTML.query("#entries tr:not(#entries-empty)")
+        |> LazyHTML.query("#entries tr")
         |> Enum.map(fn row ->
           [href] = row |> LazyHTML.query(".name a") |> LazyHTML.attribute("href")
           [_name, _kind, size, _modified] = row |> LazyHTML.query("td") |> Enum.map(&String.trim(LazyHTML.text(&1)))
@@ -69,6 +69,21 @@ defmodule SlimServeWeb.ListingLiveTest do
              ] = rows
 
       assert pic_size == "#{File.stat!(png).size} B"
+    end
+
+    test "only entries are rows of the stream, and the empty message is on the page beside them", %{
+      conn: conn,
+      root: root
+    } do
+      File.write!(Path.join(root, "a.txt"), "x")
+
+      for {path, names} <- [{"/", ["sub", "a.txt"]}, {"/sub", []}] do
+        {:ok, view, _html} = live(conn, path)
+        rows = view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query("#entries > *")
+
+        assert Enum.map(rows, &LazyHTML.attribute(&1, "data-name")) == Enum.map(names, &[&1])
+        assert has_element?(view, "#entries-empty")
+      end
     end
   end
 

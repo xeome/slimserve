@@ -199,7 +199,7 @@ body.page {
 .listing .empty td { padding: 40px 10px; text-align: center; color: var(--dim); }
 .listing .empty td > * { display: block; margin: 0 auto; }
 .listing .empty td > strong { margin-top: 8px; color: var(--text); font-weight: 550; }
-.listing .empty:not(:only-child) { display: none; }
+.listing #entries:has(tr) + tbody { display: none; }
 @media (max-width: 600px) {
   .listing .kind-col, .listing .when time { display: none; }
   .listing th.when { font-size: 0; }
@@ -221,7 +221,6 @@ body.page {
 [data-view='grid'] .listing tbody { display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 10px; }
 [data-view='grid'] .listing .empty { display: block; grid-column: 1 / -1; }
 [data-view='grid'] .listing .empty td { display: block; }
-[data-view='grid'] .listing .empty:not(:only-child) { display: none; }
 [data-view='grid'] .listing tr:not(.empty) {
   display: block; background: var(--card); border: 1px solid var(--line); border-radius: 8px;
   box-shadow: 0 0 0 1px var(--ring), inset 0 1px 0 var(--lift);
