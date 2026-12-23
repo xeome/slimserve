@@ -8,7 +8,7 @@ name="slimserve-s3-test-$$"
 docker run -d --rm --name "$name" -p 127.0.0.1::9000 \
   -e MINIO_ROOT_USER=slimserve-test -e MINIO_ROOT_PASSWORD=slimserve-test-secret \
   "$image" server /data >/dev/null
-trap 'docker rm -f "$name" >/dev/null' EXIT
+trap 'docker rm -fv "$name" >/dev/null' EXIT
 
 endpoint="http://$(docker port "$name" 9000/tcp | head -n1)"
 for _ in $(seq 1 50); do
