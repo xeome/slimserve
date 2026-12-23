@@ -109,8 +109,9 @@ changes again. `touch` on the picture fixes it.
 With `SLIMSERVE_USERNAME` and `SLIMSERVE_PASSWORD` set, every page asks for them. Setting only one
 refuses to start. A login holds for `SLIMSERVE_SESSION_DAYS` days from the moment the user logs
 in, and using the site does not extend it. Changing the password or `SECRET_KEY_BASE` logs
-everyone out. The first release with `SLIMSERVE_SESSION_DAYS` logs every current login out once,
-because older session cookies carry no login time.
+everyone out. Logging out ends the login in that browser only: a copy of its cookie keeps working
+until one of those happens. The first release with `SLIMSERVE_SESSION_DAYS` logs every current login
+out once, because older session cookies carry no login time.
 
 Set a fixed `SECRET_KEY_BASE` whenever there is a login: `openssl rand -base64 48` makes one. The
 server refuses to start with a login and without the key, because a fresh key on each start would
