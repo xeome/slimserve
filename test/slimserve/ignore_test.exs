@@ -78,4 +78,52 @@ defmodule SlimServe.IgnoreTest do
     refute Ignore.ignored?(root, ~w(foo x bar))
     assert Ignore.ignored?(root, ~w(fooxbar))
   end
+
+  # The text is new on every run, because an earlier run in the same VM would have compiled it already.
+  @tag :tmp_dir
+  test "two requests compile the same ignore file once", %{tmp_dir: root} do
+    name = "compiledonce#{System.unique_integer([:positive])}"
+    File.write!(Path.join(root, ".slimserveignore"), name <> "\n")
+
+    session = :trace.session_create(:compiled_once, self(), [])
+    :trace.function(session, {:re, :compile, 2}, true, [])
+    :trace.process(session, :all, true, [:call])
+
+    for _request <- 1..2 do
+      assert Task.await(Task.async(fn -> Ignore.ignored?(root, [name]) end))
+    end
+
+    delivered = :trace.delivered(session, :all)
+    assert_receive {:trace_delivered, :all, ^delivered}
+    assert [_once] = for(source <- compiled_sources(), source =~ name, do: source)
+  end
+
+  defp compiled_sources do
+    receive do
+      {:trace, _pid, :call, {:re, :compile, [source, _opts]}} -> [IO.iodata_to_binary(source) | compiled_sources()]
+    after
+      0 -> []
+    end
+  end
+
+  @tag :tmp_dir
+  test "an edit of the same length and modification time counts on the next request", %{tmp_dir: root} do
+    file = Path.join(root, ".slimserveignore")
+
+    write = fn text ->
+      File.write!(file, text)
+      File.touch!(file, 1_700_000_000)
+    end
+
+    write.("edit-before.txt\n")
+    before = File.stat!(file)
+    assert Ignore.ignored?(root, ~w(edit-before.txt))
+    refute Ignore.ignored?(root, ~w(edit-behind.txt))
+
+    write.("edit-behind.txt\n")
+    assert %{size: size, mtime: mtime} = File.stat!(file)
+    assert {size, mtime} == {before.size, before.mtime}
+    assert Ignore.ignored?(root, ~w(edit-behind.txt))
+    refute Ignore.ignored?(root, ~w(edit-before.txt))
+  end
 end

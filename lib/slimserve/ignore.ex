@@ -90,8 +90,6 @@ defmodule SlimServe.Ignore do
     end
   end
 
-  # ponytail: outside a listing's `memo/2`, read and compiled on every call, no cache. Cache by mtime
-  # if requests get slow.
   # The directory comes from Root.resolve, so it never leaves the root.
   # sobelow_skip ["Traversal.FileModule"]
   defp rules(dir) do
@@ -104,7 +102,18 @@ defmodule SlimServe.Ignore do
   end
 
   @spec parse(binary()) :: list() | :unreadable
-  def parse(body), do: if(String.valid?(body), do: compile(body), else: :unreadable)
+  def parse(body) do
+    # Keyed by the whole text: a key of path, size and time can miss an edit and keep showing a file it hides.
+    # ponytail: every version of an ignore file stays in memory until restart. Evict old ones if anyone but the
+    # host's owner can ever write these files, or a file that one of them links to.
+    key = {__MODULE__, body}
+
+    with nil <- :persistent_term.get(key, nil) do
+      rules = if String.valid?(body), do: compile(body), else: :unreadable
+      :persistent_term.put(key, rules)
+      rules
+    end
+  end
 
   # Patterns come from ignore files only the host owner writes, escaped and fully anchored.
   # sobelow_skip ["DOS.Regex"]
