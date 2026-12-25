@@ -79,11 +79,6 @@ defmodule SlimServeWeb.ListingUITest do
       File.write!(Path.join(root, "a/b/q.txt"), "q")
       for name <- ~w(x.txt y.txt .dot ignored.txt), do: File.write!(Path.join(root, "a/b/d/" <> name), "x")
       File.write!(Path.join(root, "a/b/d/.slimserveignore"), "ignored.txt\n")
-      # inotifywait may not watch a folder made inside a folder made at the same moment.
-      stop_supervised!(SlimServe.Watcher)
-      start_supervised!({SlimServe.Watcher, root: root})
-      ready(root)
-
       {:ok, view, _html} = live(reader, "/a/b")
 
       assert tree(view) == [

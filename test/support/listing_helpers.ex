@@ -60,7 +60,7 @@ defmodule SlimServeWeb.ListingHelpers do
     :exit, reason -> "no page, because the view exited: #{inspect(reason)}"
   end
 
-  @doc "inotifywait reports nothing until its watches are set."
+  @doc "The Watcher reports nothing until its watches are set."
   def ready(root) do
     :ok = Phoenix.PubSub.subscribe(SlimServe.PubSub, Root.topic(""))
     # One write broadcasts more than once, so an earlier call can leave an event that a stopped watcher sent.

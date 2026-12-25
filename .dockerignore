@@ -17,6 +17,8 @@ erl_crash.dump
 
 # Built inside the image
 /assets/node_modules/
+/priv/native/
+/native/*/target/
 /priv/static/assets/
 /priv/static/cache_manifest.json
 /priv/plts/

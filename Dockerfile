@@ -4,10 +4,19 @@ ARG ELIXIR_VERSION=1.20.5
 ARG OTP_VERSION=29.1.3
 ARG DEBIAN_VERSION=trixie-20261123-slim
 
+ARG RUST_VERSION=1.100.1
+
 ARG BUILDER_IMAGE="docker.io/hexpm/elixir:${ELIXIR_VERSION}-erlang-${OTP_VERSION}-debian-${DEBIAN_VERSION}"
 ARG RUNNER_IMAGE="docker.io/debian:${DEBIAN_VERSION}"
 
+FROM docker.io/library/rust:${RUST_VERSION}-slim-trixie AS rust
+
 FROM ${BUILDER_IMAGE} AS builder
+
+# Debian's own rustc is older than the crates in native/ need.
+COPY --from=rust /usr/local/cargo /usr/local/cargo
+COPY --from=rust /usr/local/rustup /usr/local/rustup
+ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/cargo/bin:$PATH
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends build-essential git \
@@ -31,6 +40,7 @@ RUN mix deps.compile
 RUN mix assets.setup
 
 COPY priv priv
+COPY native native
 COPY lib lib
 
 # Before the assets: compiling writes the colocated hooks that app.js imports.
@@ -47,10 +57,10 @@ RUN mix release
 
 FROM ${RUNNER_IMAGE} AS final
 
-# inotify-tools: SlimServe.Watcher runs inotifywait for the live listing. No libncurses6: ldd on every
-# ELF file of the release finds only libtinfo6 from ncurses, which the base image already has.
+# No libncurses6: ldd on every ELF file of the release finds only libtinfo6 from ncurses, which the base
+# image already has.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends libstdc++6 openssl ca-certificates inotify-tools \
+  && apt-get install -y --no-install-recommends libstdc++6 openssl ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 
 # Built into glibc, so stdout, logs and rpc output print non-ASCII names as UTF-8. +fnui in

@@ -222,7 +222,8 @@ pins them there.
 
 ```sh
 mise install                   # Erlang, Elixir, bun, actionlint and Helm, pinned in .tool-versions
-sudo pacman -S inotify-tools   # or apt-get; the app does not start without inotifywait
+sudo pacman -S rust            # or rustup; cargo 1.91 or newer builds native/
+sudo pacman -S inotify-tools   # optional: the browser's live reload in development
 mix setup                      # deps, the Tailwind and esbuild binaries, a first asset build
 SLIMSERVE_ROOT=~/Pictures mix phx.server   # http://localhost:4000
 ```

@@ -4,8 +4,9 @@ SlimServe on Phoenix 1.8: a server-rendered web app, no database.
 
 - Erlang 29.1.3 and Elixir 1.20.5, pinned in `.tool-versions` (`mise install`).
 - Phoenix 1.8 with LiveView, Bandit, Tailwind v4 and esbuild. No Ecto, no mailer, no gettext.
-- `inotifywait` from inotify-tools, installed on the host: `SlimServe.Watcher` runs it, and the app
-  does not boot without it.
+- Rust 1.91 or newer with cargo, installed on the host: `mix compile` builds `native/slimserve_notify`,
+  a NIF around the `notify` crate for `SlimServe.Watcher`, into `priv/native/`. Copy `_build` together
+  with `priv/native`, because Mix does not see that the library is missing.
 - Gates, in two Mix aliases. `mix precommit` runs in seconds: compile with warnings as errors,
   a check that every test `Scenario:` title names a spec scenario, `deps.unlock --check-unused`,
   Styler (through `mix format`), Credo and the tests. `mix ci` runs those plus `hex.audit`,

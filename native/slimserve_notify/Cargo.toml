@@ -1,0 +1,12 @@
+[package]
+name = "slimserve_notify"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+notify = { version = "9.0.1", default-features = false }
+rustler = "0.38.0"

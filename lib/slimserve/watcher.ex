@@ -1,14 +1,15 @@
 defmodule SlimServe.Watcher do
   @moduledoc """
-  Watches the root with inotify and broadcasts `{:dir_changed, rel_dir}` on `SlimServe.Root.topic(rel_dir)`
-  for the directory each event happened in.
+  Watches the root through `SlimServe.Notify` and broadcasts `{:dir_changed, rel_dir}` on
+  `SlimServe.Root.topic(rel_dir)` for the folder each event happened in, and `{:tree_changed, rel}` on the
+  topic of the path itself.
 
-  A bare modify is dropped, so a long write wakes listings once it closes. Other events are not filtered:
-  a dot-file or an ignored file still wakes its directory's listing, which re-lists through `SlimServe.Root`
-  and so never shows it.
+  A long write wakes listings once it closes, and reads wake none. Other events are not filtered: a dot-file
+  or an ignored file still wakes its folder's listing, which applies the rules of the first render.
   """
   use GenServer, restart: :temporary
 
+  alias SlimServe.Notify
   alias SlimServe.Root
 
   require Logger
@@ -16,33 +17,45 @@ defmodule SlimServe.Watcher do
   def start_link(opts), do: GenServer.start_link(__MODULE__, Keyword.fetch!(opts, :root))
 
   @impl true
-  def init(root) do
-    # FileSystem answers :ignore without inotifywait, so this match fails the boot.
-    {:ok, pid} = FileSystem.start_link(dirs: [root])
-    :ok = FileSystem.subscribe(pid)
-    {:ok, root}
+  def init(root), do: {:ok, %{root: root, notify: Notify.new(self(), root)}, {:continue, :watch}}
+
+  @impl true
+  def handle_continue(:watch, state) do
+    case Notify.watch(state.notify) do
+      {:ok, :ok} ->
+        # On this node only: each node watches for itself. Pages list again, for what changed unwatched.
+        Phoenix.PubSub.local_broadcast(SlimServe.PubSub, Root.topic(""), {:tree_changed, ""})
+        {:noreply, state}
+
+      {:error, reason} ->
+        off(state, reason)
+    end
   end
 
   @impl true
-  # file_system reports both MODIFY and CLOSE_WRITE as :modified; inotifywait adds CLOSE to the latter.
-  def handle_info({:file_event, _pid, {_path, [:modified]}}, root), do: {:noreply, root}
-
-  def handle_info({:file_event, _pid, {path, events}}, root) do
-    # An event on a directory also goes to the directory's own topic: file_system asks inotifywait for no
-    # DELETE_SELF, so an empty directory that is removed or renamed sends nothing from inside.
-    dirs = if :isdir in events, do: [Path.dirname(path), path], else: [Path.dirname(path)]
-
-    for dir <- dirs, rel_dir = Path.relative_to(dir, root) do
-      Phoenix.PubSub.broadcast(SlimServe.PubSub, Root.topic(rel_dir), {:dir_changed, rel_dir})
+  def handle_info({:changed, path}, state) do
+    # Also on the path's own topic, for a page open on a folder that is removed or moved. notify does not say
+    # whether a moved path was a folder, and nobody listens on a file's topic.
+    for {at, kind} <- [{Path.dirname(path), :dir_changed}, {path, :tree_changed}],
+        rel = Path.relative_to(at, state.root) do
+      Phoenix.PubSub.broadcast(SlimServe.PubSub, Root.topic(rel), {kind, rel})
     end
 
-    {:noreply, root}
+    {:noreply, state}
   end
 
-  # inotifywait exited, for example past fs.inotify.max_user_watches. Not restarted: file serving stays up.
-  # :shutdown, not :normal, so the linked FileSystem worker stops too.
-  def handle_info({:file_event, _pid, :stop}, root) do
-    Logger.error("inotifywait stopped watching #{root}: live listing updates are off until restart")
-    {:stop, :shutdown, root}
+  def handle_info(:lost, state), do: {:noreply, state, {:continue, :watch}}
+
+  def handle_info({:failed, reason}, state) do
+    Logger.error("a folder gets no live listing updates until restart: #{reason}")
+    {:noreply, state}
+  end
+
+  def handle_info(:stopped, state), do: off(state, "the watcher thread died")
+
+  # Not restarted: file serving stays up.
+  defp off(state, reason) do
+    Logger.error("stopped watching #{state.root}: live listing updates are off until restart: #{reason}")
+    {:stop, :shutdown, state}
   end
 end

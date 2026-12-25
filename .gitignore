@@ -28,3 +28,7 @@ npm-debug.log
 /.vscode
 
 /node_modules/
+
+# Built by Rustler from native/.
+/priv/native/
+/native/*/target/

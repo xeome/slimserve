@@ -48,6 +48,81 @@ from its directory, applying the dot-file and ignore rules.
 - **THEN** after the relist each existing row still shows its own entry, so no row is patched with
   another entry's content
 
+#### Scenario: A file name with a line break leaves live updates on
+
+- **WHEN** a file whose name holds a line break is written into `/b`, a browser shows `/b`, and
+  `first.txt` and then `second.txt` are written into it
+- **THEN** the listing links both
+
+### Requirement: Moved folders
+
+On local storage, after any folder is made, moved or renamed, into the root or out of it included,
+the system SHALL keep every open listing following the folder at its address, whatever the folder's
+name, unless that folder cannot be watched, two folders swapped names in one step, or the page
+reaches it through a symlink and a folder above the symlink's target moved.
+
+#### Scenario: A folder renamed to a name that another folder had is followed
+
+- **WHEN** `b` is removed, `a` is renamed to `b` and then to `d`, a browser shows `/d` or a folder in it,
+  and `first.txt` and then `second.txt` are written there
+- **THEN** the listing links both
+
+#### Scenario: A folder moved in after another was moved out is followed
+
+- **WHEN** `a` is moved out of the root, another folder is moved in as `x`, a browser shows `/x`, and
+  `first.txt` and then `second.txt` are written into it
+- **THEN** the listing links both
+
+#### Scenario: A folder made inside a folder made at the same moment is followed
+
+- **WHEN** `mkdir -p` makes `/1/2/3/4`, a browser shows it, and `first.txt` and then `second.txt` are
+  written into it
+- **THEN** the listing links both
+
+#### Scenario: A folder with a line break in its name is followed
+
+- **WHEN** a folder whose name holds a line break is made, a browser shows it, and `first.txt` and then
+  `second.txt` are written into it
+- **THEN** the listing links both
+
+#### Scenario: A page on a folder that is moved away goes to its parent
+
+- **WHEN** a browser shows `/a` and `a` is moved out of the root
+- **THEN** the browser loads `/`
+
+#### Scenario: A page on a symlink whose target folder is moved away goes to its parent
+
+- **WHEN** `link` is a symlink to `a/child`, a browser shows `/link`, and `child` is moved out of the root
+- **THEN** the browser loads `/`
+
+#### Scenario: A page below a folder that is swapped for another follows the new one
+
+- **WHEN** a browser shows `/site/images`, `site` is moved out of the root and another folder that holds
+  `images` is moved in as `site`
+- **THEN** the listing shows the files of the new `images`
+
+### Requirement: Failed watch
+
+When the served folder cannot be watched, at the start or later, the system SHALL log an error and
+SHALL keep serving files, without live updates. When only one folder in it cannot be read, the system
+SHALL log an error that names it and SHALL keep the other folders live.
+
+#### Scenario: A served folder that cannot be read leaves the app up and logs an error
+
+- **WHEN** SlimServe starts on a folder that holds `a.txt` and that it may enter but not read
+- **THEN** it logs an error, answers `/a.txt` with the file and sends no live updates
+
+#### Scenario: A folder that cannot be read leaves the others live
+
+- **WHEN** `/a/child` cannot be read when SlimServe starts, a browser shows `/b` and `first.txt` is
+  written into it
+- **THEN** an error names `a/child` and the listing links `first.txt`
+
+#### Scenario: A served folder that is moved away is logged as an error
+
+- **WHEN** the served folder is renamed while SlimServe runs
+- **THEN** it logs an error
+
 ### Requirement: Changed rows
 
 After a change in its folder, a connected listing SHALL be sent only the rows that are new, are gone

@@ -2,17 +2,25 @@
 
 ## Purpose
 
-These rules hold for the whole app: how many nodes may serve, and how fast what one shows follows
-a change. Five cases are not required. An open page need not follow writers to the bucket other
-than SlimServe, because only SlimServe should write the bucket. So a direct bucket edit shows on a
-page loaded after the cached listing expires, at most 10 minutes after it was filled. And an
-upload whose answer was lost while still in flight may look missing until that expiry. On local
-storage, a folder made inside a folder made at the same moment, by `mkdir -p` for example, may not
-follow the disk on an open page until the app restarts. A page load still lists it, because a local
+These rules hold for the whole app: how many nodes may serve, and how fast what one shows follows a
+change. These cases are not required. An open page need not follow writers to the bucket other than
+SlimServe, because only SlimServe should write the bucket. So a direct bucket edit shows on a page
+loaded after the cached listing expires, at most 10 minutes after it was filled. And an upload whose
+answer was lost while still in flight may look missing until that expiry. On local storage, a change
+made inside a folder just after it was moved may not show on an open page before the next change in
+it: for a few milliseconds, or for some seconds when the folder holds tens of thousands of folders.
+Every other live update can wait as long meanwhile. A page opened through a symlink may not follow
+when a folder above the symlink's target is moved. Two folders that swap names in one step, as
+`mv --exchange` does, may leave one of them not followed. And a folder that cannot be watched, or a
+disk mounted below the root after the start, is not followed until a later scan or a restart. A
+folder that a bind mount shows at two paths is followed at only one of them. While many thousands of
+small files arrive each second, an open page may show a change some seconds late. While SlimServe
+scans the root, at the start or after the kernel dropped events, a change shows when the scan ends.
+A page load still shows each of these folders as it is, if SlimServe can read it, because a local
 listing is read from disk. And an upload still in progress over the page's live connection when a
 node shuts down is cut, so the user sends it again. A page open when its login passes
-`SLIMSERVE_SESSION_DAYS` is not cut at that moment: it loses write rights at its next write, and
-its folder opens keep working until it reloads or reconnects.
+`SLIMSERVE_SESSION_DAYS` is not cut at that moment: it loses write rights at its next write, and its
+folder opens keep working until it reloads or reconnects.
 
 ## Requirements
 
@@ -161,3 +169,13 @@ rule states.
 
 - **WHEN** a browser sends a session cookie that holds the login digest and no login time
 - **THEN** every node sends it to the login page
+
+### Requirement: Watch load
+
+On local storage each replica SHALL hold one inotify watch for each folder in the root that it
+follows, and none for a file or for a folder that only a symlink leads to.
+
+#### Scenario: One watch for each folder
+
+- **WHEN** SlimServe has watched a root of 10 folders and a symlink to a folder outside it
+- **THEN** it holds 11 inotify watches, the root's included

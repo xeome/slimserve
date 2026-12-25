@@ -243,12 +243,12 @@ defmodule SlimServeWeb.ListingLive do
   # One answer for every refusal, as for a 404: it never says which rule refused.
   defp refused(socket), do: put_flash(socket, :error, "That change was refused.")
 
-  # SlimServe.Watcher sends one message per file event.
-  # S3 sends one per changed folder, and {:tree_changed, rel} for a moved or deleted folder and all below it.
+  # {:dir_changed, dir} is for one folder, {:tree_changed, rel} for a path and all below it. SlimServe.Watcher
+  # sends both per file event, S3 the first per changed folder and the second for a moved or deleted one.
   @impl true
   def handle_info({:tree_changed, rel}, socket) do
-    under = String.split(rel, "/", trim: true)
-    changes(socket, for({folder, _topics} <- socket.assigns.watch, below?(folder, under), do: folder))
+    under = Root.topic(rel)
+    changes(socket, for({folder, topics} <- socket.assigns.watch, Enum.any?(topics, &within?(&1, under)), do: folder))
   end
 
   # A folder reached through a symlink is watched under the topic of its target.
@@ -293,6 +293,8 @@ defmodule SlimServeWeb.ListingLive do
     Process.send_after(self(), {:relist, token}, ms)
     assign(socket, relist: token)
   end
+
+  defp within?(topic, under), do: under in [topic, Root.topic("")] or String.starts_with?(topic, under <> "/")
 
   defp below?(path, folder), do: Enum.take(path, length(folder)) == folder
 

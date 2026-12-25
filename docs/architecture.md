@@ -12,7 +12,7 @@ SlimServe is one OTP application, `:slimserve`, with no database.
 | `Phoenix.PubSub` (`SlimServe.PubSub`) | Message bus for LiveView and channels |
 | `SlimServe.LoginLimit` | Owns the public ETS table of login attempts per client (an IPv6 one by its /64), shares each attempt with the other nodes over PubSub, and sweeps it every minute |
 | `SlimServe.ThumbCache` | The thumbnail disk cache: the only process that writes or deletes in the cache directory |
-| `SlimServe.Watcher` | Watches the root through `inotifywait` and tells open listings their directory changed; `:temporary` |
+| `SlimServe.Watcher` | Watches the root through `SlimServe.Notify` and tells open listings their directory changed; `:temporary` |
 | `SlimServe.RenderQueue` | The render slots: at most as many cold thumbnails render at once as it has slots |
 | `Task.Supervisor` (`SlimServe.RenderTasks`) | Runs each shared render in its own task |
 | `SlimServe.SharedRender` | Gives requests for the same cold thumbnail one render, and hands its result to all of them |
@@ -72,13 +72,16 @@ extension, for the Kind column, the card and the inspector; it gates nothing.
 
 ## Live listing
 
-`SlimServe.Watcher` runs `inotifywait` (the `file_system` package) on the whole root. It drops a bare
-modify, so a long write wakes listings once, when the file closes. For each other event it broadcasts `{:dir_changed, rel_dir}` on `SlimServe.Root.topic(rel_dir)` for the event's
-directory, and for an event on a directory also on that directory's own topic. A connected
-`ListingLive` subscribes to the topic of the directory its path resolves to, so a view through a
-symlink hears its target. Its first message schedules one re-list 100 ms
-later, so a burst of events re-lists once. The re-list applies the same rules as the first render, so
-a dot-file or an ignored file cannot appear, and it sends only the rows that are new, gone or show
+`SlimServe.Watcher` watches the whole root through `SlimServe.Notify`, a NIF around the Rust crate
+`notify`. The kernel is not asked for opens, reads or a bare modify, so a download wakes nobody and a
+long write wakes listings once, when the file closes. For each event it broadcasts
+`{:dir_changed, rel_dir}` on `SlimServe.Root.topic(rel_dir)` for the event's directory, and `{:tree_changed, rel}` on
+the path's own topic, which matters when a directory is moved or removed: a page then lists again
+every directory it shows whose target is at or below it. A connected `ListingLive` subscribes to the
+topic of the directory its path resolves to, so a view through a symlink hears its target. Its first
+message schedules one re-list 100 ms later, so a burst of events re-lists once. The re-list applies
+the same rules as the first render, so a dot-file or an ignored file cannot appear, and it sends only
+the rows that are new, gone or show
 something different, a changed age such as "5m ago" included. The sidebar tree lists each expanded
 folder, the ancestors and the open folder included, and counts each folder shown: a re-list lists again
 each listed folder that changed, and counts again each shown folder that changed or is new to the tree,
@@ -87,10 +90,18 @@ When the directory no longer resolves, the view redirects to the nearest ancesto
 the store could not list keeps its rows and is listed again, after 200 ms and then twice as long each
 time up to 30 s, until it lists.
 
-inotify needs one watch per directory. Past `fs.inotify.max_user_watches`, `inotifywait` exits. The
-Watcher then logs an error and stops, and is not restarted: files are still served, but listings no
-longer update until the app restarts. Without `inotifywait` the app does not boot. A view under a
-directory whose `.slimserveignore` changed updates only on its next event.
+inotify needs one watch per directory in each replica on the machine, and a rollout runs one replica
+more. So set `fs.inotify.max_user_watches` to at least directories x (replicas + 1). The walk that
+sets them runs after the boot, on a dirty scheduler, and then every open page lists again
+(`{:tree_changed, ""}`, on this node only). When the kernel's event queue overflowed or the root was
+replaced, the Watcher closes its inotify instance and runs the same walk on a new one, because
+`notify` keeps the old name of a folder whose move was lost. When a walk fails, past
+`fs.inotify.max_user_watches` or with no root, the Watcher logs an error and stops, and is not
+restarted: files are still served, but listings no longer update until the app restarts. It does the
+same when `notify`'s own thread dies. A single directory it cannot watch, unreadable or made past
+the limit, is logged and stays without updates until the next walk or a restart, while the others
+keep theirs. A view under a directory whose `.slimserveignore` changed updates only on its next
+event.
 
 The app's own URLs live under `/.app`, a path the gate never serves: `/.app/live` is the
 LiveView socket and `/.app/assets` the static files.
