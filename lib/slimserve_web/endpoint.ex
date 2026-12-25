@@ -23,7 +23,11 @@ defmodule SlimServeWeb.Endpoint do
   # Everything of the app's own lives under /.app: a dot path is never a served file,
   # so no file in the root can collide with the socket or an asset.
   socket "/.app/live", Phoenix.LiveView.Socket,
-    websocket: [connect_info: [session: @session_options]],
+    websocket: [
+      # app.js asks for 2.0.1 if it can unpack gzip. A page opened before an upgrade to that asks for 2.0.0.
+      serializer: [{SlimServeWeb.LiveSerializer, "~> 2.0.1"}, {Phoenix.Socket.V2.JSONSerializer, "~> 2.0.0"}],
+      connect_info: [session: @session_options]
+    ],
     longpoll: [connect_info: [session: @session_options]]
 
   plug Plug.Static,

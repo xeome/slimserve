@@ -69,3 +69,25 @@ order.
 - **WHEN** a browser has `z` selected in a folder of `b`, `h` and `z`, `g` is written into it and the
   browser renames `z` to `a`
 - **THEN** the listing shows `a`, `b`, `g`, `h` in that order and `a` is selected
+
+### Requirement: Compressed live connection
+
+Over the live WebSocket, a large message to a browser that can unpack it SHALL be sent gzipped. The
+server SHALL decline a browser's offer to compress what it sends, so a small message from outside
+never unpacks into a large one and an upload arrives whatever it holds.
+
+#### Scenario: Opening a folder of 1,000 files sends less than 150 KB
+
+- **WHEN** a browser opens a folder of 1,000 files over the live WebSocket
+- **THEN** it is sent every row in less than 150 KB
+- **AND** a page that cannot unpack gzip is sent the same rows uncompressed
+
+#### Scenario: An upload that compresses well arrives
+
+- **WHEN** a browser that offers permessage-deflate uploads 64,000 zeros
+- **THEN** the live connection stays open and takes them
+
+#### Scenario: The browser's offer to compress what it sends is declined
+
+- **WHEN** a browser opens the live WebSocket and offers permessage-deflate
+- **THEN** the connection opens without it
