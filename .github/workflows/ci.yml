@@ -33,6 +33,7 @@ jobs:
         with:
           bun-version-file: .tool-versions
       - run: mix ci
+      - run: scripts/browser-check.sh
       - uses: azure/setup-helm@v5
         with:
           version-file: .tool-versions

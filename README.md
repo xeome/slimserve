@@ -236,6 +236,8 @@ Two gates:
   coverage floor, and the OpenSpec validate, which runs on bun. The first Dialyzer run builds its
   PLTs in `priv/plts` and takes a few minutes.
 
+`scripts/browser-check.sh` drives the listing page in headless Chrome or Chromium, as CI does after `mix ci`.
+
 CI also runs the chart suite (`mix test --only helm`, needs `helm`). The S3 suite runs only
 locally, against a throwaway MinIO: `scripts/test-s3.sh mix test --only s3`. It needs Docker and a
 cached or pullable MinIO image. CI cannot pull that image, so it skips the S3 suite.
