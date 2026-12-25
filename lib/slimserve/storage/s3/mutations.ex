@@ -53,27 +53,42 @@ defmodule SlimServe.Storage.S3.Mutations do
   # Ignore patterns are relative to their ignore file, so a moved folder could reveal an entry one
   # hides at its current path. Dot-names and other names the gate refuses stay hidden anywhere.
   defp move_source({:dir, prefix}, dest, from, to) do
-    with {:ok, {objects, []}} <- S3.keys(prefix, nil),
+    # The folder may have emptied after it resolved, and then nothing moved.
+    with {:ok, {[_ | _] = objects, []}} <- S3.keys(prefix, nil),
          false <- hidden_inside?(from, prefix, objects) do
-      outcome = Enum.reduce_while(objects, :none, &move_next(&1, &2, dest <> "/" <> rest(&1.key, prefix)))
-
-      case outcome do
-        :all -> announce(:ok, [to], [from], [from])
-        # The folder emptied after it resolved.
-        :none -> :error
-        outcome -> announce(outcome, [to], [from], [from])
-      end
+      objects
+      |> each_key(:stop, &move_key(&1, dest <> "/" <> rest(&1.key, prefix)))
+      |> announce([to], [from], [from])
     else
       _ -> :error
     end
   end
 
-  defp move_next(object, moved, dest) do
-    case {move_key(object, dest), moved} do
-      {:ok, _moved} -> {:cont, :all}
-      {:partial, _moved} -> {:halt, :partial}
-      {:error, :none} -> {:halt, :error}
-      {:error, :all} -> {:halt, :partial}
+  # The task that fails sets the stop itself, before its place is free, so no slower key delays it.
+  # Running keys finish unless one raises, which ends the page and the others with it. A move cut
+  # between its copy and its delete leaves the file in both places.
+  defp each_key(objects, on_failure, fun) do
+    failed = :atomics.new(1, [])
+
+    results =
+      objects
+      |> Stream.take_while(fn _object -> on_failure == :continue or :atomics.get(failed, 1) == 0 end)
+      |> Task.async_stream(
+        fn object ->
+          result = fun.(object)
+          if result != :ok, do: :atomics.put(failed, 1, 1)
+          result
+        end,
+        max_concurrency: 10,
+        ordered: false,
+        timeout: :infinity
+      )
+      |> Enum.map(fn {:ok, result} -> result end)
+
+    cond do
+      Enum.all?(results, &(&1 == :ok)) -> :ok
+      Enum.all?(results, &(&1 == :error)) -> :error
+      true -> :partial
     end
   end
 
@@ -136,16 +151,7 @@ defmodule SlimServe.Storage.S3.Mutations do
 
   # Every key is tried; one that fails is reported, not rolled back.
   defp delete_all(objects, path) do
-    results = for object <- objects, do: delete_key(object.key, object.etag)
-
-    outcome =
-      cond do
-        Enum.all?(results, &(&1 == :ok)) -> :ok
-        :ok in results -> :partial
-        true -> :error
-      end
-
-    announce(outcome, [], [path], [path])
+    objects |> each_key(:continue, &delete_key(&1.key, &1.etag)) |> announce([], [path], [path])
   end
 
   # A write whose answer was lost may still have landed.
@@ -203,9 +209,9 @@ defmodule SlimServe.Storage.S3.Mutations do
     0..(size - 1)//@part
     |> Enum.with_index(1)
     |> Enum.reduce_while({:ok, []}, fn {first, n}, {:ok, parts} ->
-      range = "bytes=#{first}-#{min(first + @part, size) - 1}"
+      last = min(first + @part, size) - 1
 
-      case upload_part_copy(dest, upload, n, key, etag, range) do
+      case upload_part_copy(dest, upload, n, key, etag, first..last) do
         {:ok, part} -> {:cont, {:ok, parts ++ [{n, part}]}}
         _error -> {:halt, :error}
       end
@@ -241,16 +247,20 @@ defmodule SlimServe.Storage.S3.Mutations do
     end
   end
 
-  defp upload_part_copy(key, upload, n, source, etag, range) do
+  defp upload_part_copy(key, upload, n, source, etag, first..last//1 = bytes) do
     headers = [
       {"x-amz-copy-source", Client.copy_source(source)},
-      {"x-amz-copy-source-range", range},
+      {"x-amz-copy-source-range", "bytes=#{first}-#{last}"},
       {"x-amz-copy-source-if-match", etag}
     ]
 
+    # The store answers only when the copy is done, and ten at once share its speed. So the wait
+    # grows with the size, from Req's usual 15 s.
+    wait = 15_000 + div(Range.size(bytes), 1_000)
+
     # A copy can fail after a 200, with an error document as its body.
     with {:ok, %{status: 200} = resp} <-
-           Client.request(:put, key, query: [partNumber: n, uploadId: upload], headers: headers),
+           Client.request(:put, key, query: [partNumber: n, uploadId: upload], headers: headers, receive_timeout: wait),
          %{"CopyPartResult" => %{"ETag" => etag}} <- Client.xml(resp) do
       {:ok, etag}
     else

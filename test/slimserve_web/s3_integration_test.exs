@@ -279,6 +279,90 @@ defmodule SlimServeWeb.S3IntegrationTest do
       assert view |> element("#flash-error") |> render() =~ "Part of that change was refused."
     end
 
+    @tag :proxied
+    test "Scenario: A folder move that fails for one file keeps every file once and starts no more",
+         %{writer: writer, bucket: bucket, rules: rules} do
+      {:ok, gate} = Agent.start_link(fn -> nil end)
+      # The app's last request for the 15th, so its failure counts at once after this.
+      S3.after_request(:delete, "dst/k115", fn -> Agent.stop(gate) end)
+
+      writes =
+        slow_folder(bucket, rules, fn %{method: method, path: path} ->
+          # Copied and not yet deleted when the 15th fails, and longer than the 5 s a task gets by default.
+          if method == "HEAD" and path =~ "/src/k114", do: wait(5_500)
+          # However slow the store is, no later file finishes before the 15th fails.
+          if path =~ ~r"/dst/k1(1[6-9]|[2-4])", do: wait_for_exit(gate)
+          if method == "POST" and path =~ "/dst/k115?uploadId", do: {:respond, 500}, else: :pass
+        end)
+
+      {:ok, view, _html} = live(writer, "/")
+      rename(view, "src", "dst")
+
+      objects = S3.objects(bucket)
+      assert objects |> Map.values() |> Enum.sort() == for(i <- 101..140, do: "body #{i}")
+      assert %{"dst/k114" => _finished, "src/k115" => _refused, "src/k130" => _, "src/k140" => _last} = objects
+      assert view |> element("#flash-error") |> render() =~ "Part of that change was refused."
+      assert Agent.get(writes, & &1.most) in 2..10
+    end
+
+    @tag :proxied
+    test "a folder move whose old files may not be deleted says so and stops",
+         %{writer: writer, bucket: bucket, rules: rules} do
+      slow_folder(bucket, rules, fn request ->
+        if request.method == "DELETE" and request.path =~ "/src/", do: {:respond, 403}, else: :pass
+      end)
+
+      {:ok, view, _html} = live(writer, "/")
+      rename(view, "src", "dst")
+
+      refute Map.has_key?(S3.objects(bucket), "dst/k140")
+      assert view |> element("#flash-error") |> render() =~ "Part of that change was refused."
+    end
+
+    @tag :proxied
+    test "a folder move whose every copy is refused says so and leaves the bucket as it was",
+         %{writer: writer, bucket: bucket, rules: rules} do
+      slow_folder(bucket, rules, fn request ->
+        if request.method in ~w(PUT POST), do: {:respond, 403}, else: :pass
+      end)
+
+      before = S3.objects(bucket)
+      {:ok, view, _html} = live(writer, "/")
+      rename(view, "src", "dst")
+
+      assert view |> element("#flash-error") |> render() =~ "That change was refused."
+      assert S3.objects(bucket) == before
+    end
+
+    test "a move of a folder that empties before its files are listed is refused", %{writer: writer, bucket: bucket} do
+      S3.put(bucket, "src/f", "f")
+      {:ok, view, _html} = live(writer, "/")
+
+      # The last request before the files are listed: the source has resolved, and the new name is free.
+      S3.after_request(:head, "dst", fn -> S3.delete(bucket, "src/f") end)
+      rename(view, "src", "dst")
+
+      assert has_element?(view, "#flash-error", "That change was refused.")
+      assert S3.objects(bucket) == %{}
+    end
+
+    @tag :proxied
+    test "a delete of a large folder tries every file after one is refused",
+         %{writer: writer, bucket: bucket, rules: rules} do
+      writes =
+        slow_folder(bucket, rules, fn request ->
+          if request.method == "DELETE" and request.path =~ "/src/k102", do: {:respond, 500}, else: :pass
+        end)
+
+      {:ok, view, _html} = live(writer, "/")
+      remove(view, "src")
+      view |> element("#confirm-delete-yes") |> render_click()
+
+      assert Map.keys(S3.objects(bucket)) == ["src/k102"]
+      assert view |> element("#flash-error") |> render() =~ "Part of that change was refused."
+      assert Agent.get(writes, & &1.most) in 2..10
+    end
+
     @tag :tmp_dir
     test "Scenario: A replaced image gets a new thumbnail URL and the new thumbnail",
          %{writer: writer, conn: conn, bucket: bucket, tmp_dir: tmp_dir} do
@@ -330,4 +414,28 @@ defmodule SlimServeWeb.S3IntegrationTest do
 
   defp rename(view, from, to), do: render_hook(view, "rename", %{"path" => "/" <> from, "to" => to})
   defp remove(view, path), do: render_hook(view, "delete", %{"path" => "/" <> path})
+
+  # The agent it returns holds the most writes that ran at once; reads do not count, because a page's
+  # own overlap.
+  defp slow_folder(bucket, rules, rule) do
+    for i <- 101..140, do: S3.put(bucket, "src/k#{i}", "body #{i}")
+    {:ok, writes} = Agent.start_link(fn -> %{now: 0, most: 0} end)
+    Agent.update(rules, fn _rule -> &answer_slowly(&1, rule, writes) end)
+    writes
+  end
+
+  defp answer_slowly(request, rule, writes) do
+    write? = request.method in ~w(PUT POST DELETE)
+    if write?, do: Agent.update(writes, &%{now: &1.now + 1, most: max(&1.most, &1.now + 1)})
+    wait(20)
+    if write?, do: Agent.update(writes, &%{&1 | now: &1.now - 1})
+    rule.(request)
+  end
+
+  defp wait(ms), do: receive(after: (ms -> :ok))
+
+  defp wait_for_exit(pid) do
+    ref = Process.monitor(pid)
+    receive(do: ({:DOWN, ^ref, :process, ^pid, _reason} -> :ok))
+  end
 end

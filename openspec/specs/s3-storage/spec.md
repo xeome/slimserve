@@ -416,8 +416,11 @@ the one it found, and SHALL then send a DELETE that carries `If-Match`.
 ### Requirement: Bucket writes
 
 Bucket writes SHALL behave as on disk, except as this spec states. A move SHALL be a copy then a
-delete, key by key, and files over 5 GiB SHALL copy in 5 GiB parts. A move or delete that fails
-part-way SHALL say so and leave what it did.
+delete, key by key, and files over 5 GiB SHALL copy in 5 GiB parts. A folder move or delete SHALL
+work on at most ten keys at once. A move SHALL start no further key after one fails, and SHALL
+finish those it started unless the server stops or the page fails. The wait for a part copy SHALL
+be 15 seconds and 1 more for each MB. A move or delete that fails part-way SHALL say so and leave
+what it did.
 
 #### Scenario: On a bucket, a writer uploads, makes a folder, moves a file there and back and deletes it, and another page follows
 
@@ -461,6 +464,17 @@ part-way SHALL say so and leave what it did.
 
 - **WHEN** a folder delete is confirmed and the store refuses one of its keys
 - **THEN** that key stays, the rest go, and the page says part of the change was refused
+
+#### Scenario: A folder move that fails for one file keeps every file once and starts no more
+
+- **WHEN** a writer moves a folder of 40 files and the store refuses the copy of the 15th
+- **THEN** every file is in the bucket exactly once, at its old key or its new one, the last file is
+  still at its old key, and the move answers that part of it was refused
+
+#### Scenario: A large file whose copy takes longer than 15 seconds moves
+
+- **WHEN** a writer moves a file of 20 MB and the store takes 17 seconds to copy it
+- **THEN** the file is at its new key only
 
 #### Scenario: A file over 5 GiB moves in 5 GiB parts
 
