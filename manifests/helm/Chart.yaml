@@ -3,6 +3,6 @@ name: slimserve-helm
 description: A lightweight HTTP file server designed with simplicity and security in mind.
 type: application
 kubeVersion: ">=1.30.0-0"
-version: 4.0.1
-appVersion: "1.2.1"
+version: 4.0.2
+appVersion: "1.2.2"
 home: https://github.com/xeome/slimserve
