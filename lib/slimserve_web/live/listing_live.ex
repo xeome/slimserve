@@ -946,7 +946,7 @@ defmodule SlimServeWeb.ListingLive do
         </div>
       </div>
       <script :type={Phoenix.LiveView.ColocatedHook} name=".Listing">
-        // No automated test runs this hook: LiveViewTest does not execute JavaScript.
+        // LiveViewTest runs no JavaScript: scripts/browser-check.sh runs this hook.
         const typing = t => t.closest?.("input, textarea, select, [contenteditable]")
         const $ = id => document.getElementById(id)
         // A write names its entry from the folder shown when the user acted, so one queued behind an open keeps it.
