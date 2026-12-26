@@ -2,12 +2,14 @@
 
 use notify::event::{EventKind, ModifyKind, RenameMode};
 use notify::{
-    Config, Event, EventHandler, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher,
+    Config, Error, ErrorKind, Event, EventHandler, EventKindMask, RecommendedWatcher,
+    RecursiveMode, Watcher,
 };
 use rustler::{
     Atom, Binary, Encoder, Env, LocalPid, NewBinary, OwnedEnv, Resource, ResourceArc, Term,
 };
 use std::ffi::OsStr;
+use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -42,6 +44,11 @@ impl Handler {
 impl EventHandler for Handler {
     fn handle_event(&mut self, event: notify::Result<Event>) {
         match event {
+            // A file has taken the folder's name, so no folder is left to follow.
+            Err(Error {
+                kind: ErrorKind::Io(error),
+                ..
+            }) if error.kind() == io::ErrorKind::NotADirectory => {}
             Err(error) => self.send(|env| (atoms::failed(), error.to_string()).encode(env)),
             Ok(event) if event.need_rescan() || self.root_gone(&event) => {
                 self.send(|env| atoms::lost().encode(env))
