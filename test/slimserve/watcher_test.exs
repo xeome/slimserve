@@ -59,6 +59,32 @@ defmodule SlimServe.WatcherTest do
     assert_receive {:dir_changed, "."}
   end
 
+  test "a file that takes a new folder's name while notify reads the folder logs no error", %{root: root, tmp_dir: tmp} do
+    outside = Path.join(tmp, "outside")
+    File.mkdir!(outside)
+    for i <- 1..300, do: File.mkdir!(Path.join(outside, "#{i}"))
+    File.mkdir!(root)
+    start_supervised!({Watcher, root: root})
+    assert_receive {:tree_changed, ""}
+
+    # A new name each round, so its first message is the one notify sends just before it reads the folder.
+    for i <- 1..10, name = "new#{i}", path = Path.join(root, name) do
+      :ok = Phoenix.PubSub.subscribe(SlimServe.PubSub, Root.topic(name))
+      File.rename!(outside, path)
+      assert_receive {:tree_changed, ^name}
+      File.rename!(path, outside)
+      File.write!(path, "x")
+    end
+
+    # notify reads folders and sends events on one thread, so the marker comes after every error of the rounds.
+    :ok = Phoenix.PubSub.subscribe(SlimServe.PubSub, Root.topic("marker"))
+    File.write!(Path.join(root, "marker"), "x")
+    assert_receive {:tree_changed, "marker"}
+    refute_received :error_logged
+    # A restarted watch would have dropped events, and errors with them.
+    refute_received {:tree_changed, ""}
+  end
+
   test "Scenario: One watch for each folder", %{root: root, tmp_dir: tmp} do
     for i <- 1..10, do: File.mkdir_p!(Path.join(root, "#{i}"))
     File.mkdir_p!(Path.join(tmp, "outside/sub"))
